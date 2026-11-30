@@ -11,6 +11,7 @@ import '../../core/widgets/app_card.dart';
 import '../../core/widgets/app_icons.dart';
 import '../../core/widgets/app_pill.dart';
 import '../../core/widgets/app_select.dart';
+import '../../core/widgets/app_toggle.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/field_label.dart';
 import '../../core/widgets/money_text.dart';
@@ -193,6 +194,9 @@ class AccountsScreen extends ConsumerWidget {
       text: account.balance.round().toString(),
     );
     var type = account.type;
+    final settings = ref.read(settingsProvider);
+    var includeInBalance =
+        !settings.excludedBalanceAccountIds.contains(account.id);
     showAppSheet<void>(
       context,
       (sheetContext) => StatefulBuilder(
@@ -243,6 +247,26 @@ class AccountsScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              LabeledField(
+                label: 'Dashboard balance',
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        includeInBalance
+                            ? 'Counted in Current Balance'
+                            : 'Excluded from Current Balance',
+                        style: AppTypography.sans(size: 13, color: c.mu),
+                      ),
+                    ),
+                    AppToggle(
+                      value: includeInBalance,
+                      onChanged: (value) =>
+                          setSheetState(() => includeInBalance = value),
+                    ),
+                  ],
+                ),
+              ),
               const SectionCaption('Recent'),
               if (recent.isEmpty)
                 Text(
@@ -260,6 +284,15 @@ class AccountsScreen extends ConsumerWidget {
               PrimaryButton(
                 label: 'Save',
                 onTap: () async {
+                  final nextExcluded = List<String>.from(
+                    settings.excludedBalanceAccountIds,
+                  )..remove(account.id);
+                  if (!includeInBalance) nextExcluded.add(account.id);
+                  ref
+                      .read(settingsProvider.notifier)
+                      .patch(
+                        excludedBalanceAccountIds: nextExcluded,
+                      );
                   await ref
                       .read(accountRepositoryProvider)
                       .updateAccount(

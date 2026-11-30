@@ -98,6 +98,7 @@ class AppSettings {
     this.aiProvider = AiProvider.none,
     this.aiApiKey = '',
     this.aiModel = '',
+    this.excludedBalanceAccountIds = const <String>[],
   });
 
   final AppThemeMode theme;
@@ -125,6 +126,11 @@ class AppSettings {
   final AiProvider aiProvider;
   final String aiApiKey;
   final String aiModel;
+
+  /// Account IDs excluded from the Home "Current Balance" hero (e.g. a
+  /// savings account that is not used for day-to-day spending). IDs that no
+  /// longer exist are ignored wherever this list is applied.
+  final List<String> excludedBalanceAccountIds;
 
   bool get hasAiKey =>
       aiProvider != AiProvider.none && aiApiKey.trim().isNotEmpty;
@@ -176,6 +182,7 @@ class AppSettings {
     AiProvider? aiProvider,
     String? aiApiKey,
     String? aiModel,
+    List<String>? excludedBalanceAccountIds,
   }) {
     return AppSettings(
       theme: theme ?? this.theme,
@@ -203,6 +210,8 @@ class AppSettings {
       aiProvider: aiProvider ?? this.aiProvider,
       aiApiKey: aiApiKey ?? this.aiApiKey,
       aiModel: aiModel ?? this.aiModel,
+      excludedBalanceAccountIds:
+          excludedBalanceAccountIds ?? this.excludedBalanceAccountIds,
     );
   }
 
@@ -232,6 +241,7 @@ class AppSettings {
     'aiProvider': aiProvider.name,
     'aiApiKey': aiApiKey,
     'aiModel': aiModel,
+    'excludedBalanceAccountIds': excludedBalanceAccountIds,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -297,6 +307,10 @@ class AppSettings {
     ),
     aiApiKey: j['aiApiKey'] as String? ?? '',
     aiModel: j['aiModel'] as String? ?? '',
+    excludedBalanceAccountIds: ((j['excludedBalanceAccountIds'] as List?) ?? [])
+        .map((e) => '$e')
+        .where((id) => id.isNotEmpty)
+        .toList(),
   );
 
   static List<AppModule> _parseNavbarModules(

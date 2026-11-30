@@ -166,11 +166,16 @@ class _NetWorthHero extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.spend;
     final flow = snapshot.flow(monthStart(DateTime.now()));
+    final excluded = ref
+        .watch(settingsProvider)
+        .excludedBalanceAccountIds
+        .toSet();
     final balanceAccounts = snapshot.accounts
         .where(
           (account) =>
-              account.type == AccountType.savings ||
-              account.type == AccountType.cash,
+              (account.type == AccountType.savings ||
+                  account.type == AccountType.cash) &&
+              !excluded.contains(account.id),
         )
         .toList();
     final balance = balanceAccounts.fold<double>(
@@ -197,6 +202,7 @@ class _NetWorthHero extends ConsumerWidget {
                     child: _BalanceTrendSparkline(
                       snapshot: snapshot,
                       currentBalance: balance,
+                      excludedIds: excluded,
                       color: trendColor,
                     ),
                   ),
@@ -308,11 +314,16 @@ class _BalanceTrendSparkline extends StatelessWidget {
     required this.snapshot,
     required this.currentBalance,
     required this.color,
+    this.excludedIds = const <String>{},
   });
 
   final FinanceSnapshot snapshot;
   final double currentBalance;
   final Color color;
+
+  /// Account IDs excluded from the hero balance; their transactions are also
+  /// left out of the 30-day trend so the curve matches the displayed number.
+  final Set<String> excludedIds;
 
   List<double> _buildHistory() {
     final now = DateTime.now();
@@ -321,7 +332,9 @@ class _BalanceTrendSparkline extends StatelessWidget {
 
     final liquidIds = <String>{
       for (final a in snapshot.accounts)
-        if (a.type == AccountType.savings || a.type == AccountType.cash) a.id,
+        if ((a.type == AccountType.savings || a.type == AccountType.cash) &&
+            !excludedIds.contains(a.id))
+          a.id,
     };
 
     final deltas = <int, double>{};

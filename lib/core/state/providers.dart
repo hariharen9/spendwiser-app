@@ -485,6 +485,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
     AiProvider? aiProvider,
     String? aiApiKey,
     String? aiModel,
+    List<String>? excludedBalanceAccountIds,
   }) {
     update(
       state.copyWith(
@@ -513,6 +514,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
         aiProvider: aiProvider,
         aiApiKey: aiApiKey,
         aiModel: aiModel,
+        excludedBalanceAccountIds: excludedBalanceAccountIds,
       ),
     );
     if (haptics != null) Haptics.enabled = haptics;
