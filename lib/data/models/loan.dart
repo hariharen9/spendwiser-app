@@ -28,6 +28,7 @@ class LoanPayment {
     required this.interest,
     required this.principal,
     this.imported = false,
+    this.ledgerTxId,
   });
 
   final DateTime date;
@@ -40,6 +41,10 @@ class LoanPayment {
   /// have no matching ledger transaction to delete.
   final bool imported;
 
+  /// Id of the ledger transaction created for this payment, so deleting a
+  /// payment removes exactly its own transaction (no amount/date guessing).
+  final String? ledgerTxId;
+
   Map<String, dynamic> toJson() => {
     'date': date.toIso8601String(),
     'amount': amount,
@@ -47,6 +52,7 @@ class LoanPayment {
     'interest': interest,
     'principal': principal,
     'imported': imported,
+    if (ledgerTxId != null) 'ledgerTxId': ledgerTxId,
   };
 
   factory LoanPayment.fromJson(Map<String, dynamic> j) => LoanPayment(
@@ -59,6 +65,7 @@ class LoanPayment {
     interest: (j['interest'] as num? ?? 0).toDouble(),
     principal: (j['principal'] as num? ?? 0).toDouble(),
     imported: j['imported'] as bool? ?? false,
+    ledgerTxId: j['ledgerTxId'] as String?,
   );
 }
 
@@ -68,11 +75,16 @@ class LoanDue {
     required this.date,
     required this.days,
     required this.overdue,
+    this.missedEmis = 0,
   });
 
   final DateTime date;
   final int days;
   final bool overdue;
+
+  /// Scheduled EMIs before today with no recorded payment. Zero when the loan
+  /// is on track.
+  final int missedEmis;
 }
 
 class Loan {
@@ -89,19 +101,41 @@ class Loan {
     required this.tenureMonths,
     required this.startDate,
     this.payments = const <LoanPayment>[],
+    this.customEmi = false,
   });
 
   final String id;
   final String name;
   final String lender;
   final LoanType type;
+
+  /// Balance still owed. Mutated when payments are recorded; the edit sheet
+  /// keeps it in sync with the payment history.
   double outstanding;
-  final double original;
+
+  /// Principal at disbursal. Editable so loans tracked from mid-tenure can
+  /// set the true original amount (progress ring needs it).
+  double original;
+
+  /// Interest rate, % per annum (reducing balance). 0 for interest-free debts.
   double rate;
+
+  /// Monthly EMI. Auto-computed from terms unless [customEmi] is set.
   double emi;
+
+  /// Day of month the EMI is due (1–31; months without that day use their
+  /// last day).
   int emiDay;
+
+  /// True when the EMI was typed by the user rather than derived from
+  /// principal/rate/tenure. Lets the edit sheet offer "reset to computed EMI".
+  bool customEmi;
+
   int? tenureMonths;
-  final DateTime startDate;
+
+  /// Disbursal / tracking start date. Schedules and due dates are anchored
+  /// here, so editing it re-anchors the payoff plan.
+  DateTime startDate;
   List<LoanPayment> payments;
 
   double get repaidRatio =>
@@ -112,10 +146,13 @@ class Loan {
     String? lender,
     LoanType? type,
     double? outstanding,
+    double? original,
     double? rate,
     double? emi,
     int? emiDay,
     int? tenureMonths,
+    DateTime? startDate,
+    bool? customEmi,
     List<LoanPayment>? payments,
   }) {
     return Loan(
@@ -124,12 +161,13 @@ class Loan {
       lender: lender ?? this.lender,
       type: type ?? this.type,
       outstanding: outstanding ?? this.outstanding,
-      original: original,
+      original: original ?? this.original,
       rate: rate ?? this.rate,
       emi: emi ?? this.emi,
       emiDay: emiDay ?? this.emiDay,
       tenureMonths: tenureMonths ?? this.tenureMonths,
-      startDate: startDate,
+      startDate: startDate ?? this.startDate,
+      customEmi: customEmi ?? this.customEmi,
       payments: payments ?? this.payments,
     );
   }
@@ -146,6 +184,7 @@ class Loan {
     'emiDay': emiDay,
     'tenureMonths': tenureMonths,
     'startDate': startDate.toIso8601String(),
+    'customEmi': customEmi,
     'payments': payments.map((p) => p.toJson()).toList(),
   };
 
@@ -161,6 +200,7 @@ class Loan {
     emiDay: (j['emiDay'] as num? ?? 1).toInt(),
     tenureMonths: (j['tenureMonths'] as num?)?.toInt(),
     startDate: DateTime.parse(j['startDate'] as String),
+    customEmi: j['customEmi'] as bool? ?? false,
     payments: ((j['payments'] as List?) ?? [])
         .map((e) => LoanPayment.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
@@ -190,11 +230,17 @@ class AmortizationResult {
     required this.months,
     required this.interest,
     required this.entries,
+    this.sustainable = true,
   });
 
   final int months;
   final double interest;
   final List<AmortizationEntry> entries;
+
+  /// False when the EMI does not even cover the monthly interest, i.e. the
+  /// balance would grow instead of shrinking. The UI surfaces this as a
+  /// warning instead of showing a fake payoff date.
+  final bool sustainable;
 
   int get years => months ~/ 12;
 

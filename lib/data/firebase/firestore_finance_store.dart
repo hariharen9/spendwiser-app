@@ -1045,46 +1045,36 @@ class FirestoreFinanceStore
   // ------------------------------------------------------------------- loans ---
 
   @override
-  Future<Loan> addLoan({
-    required String name,
-    required String lender,
-    required LoanType type,
-    required double principal,
-    required double rate,
-    required int years,
-    required int emiDay,
-  }) async {
-    final months = years * 12;
-    final emi = FinanceCalculator.emiFor(
-      principal,
-      rate,
-      months,
-    ).roundToDouble();
-    final start = DateTime.now();
+  Future<Loan> addLoan(Loan loan) async {
+    final start = loan.startDate;
     await refs.loans.add({
-      'name': name,
-      'loanAmount': principal,
-      'interestRate': rate,
-      'tenure': years,
-      'tenureInMonths': months,
-      'emi': emi,
+      'name': loan.name,
+      'loanAmount': loan.original,
+      'interestRate': loan.rate,
+      'tenure': (loan.tenureMonths ?? 0) ~/ 12,
+      'tenureInMonths': loan.tenureMonths,
+      'emi': loan.emi,
       'startDate': firestoreDate(start),
-      'type': remoteLoanType(type),
+      'type': remoteLoanType(loan.type),
       'isMock': false,
-      'mobileLender': lender,
+      'mobileLender': loan.lender,
+      'mobileEmiDay': loan.emiDay,
+      'mobileCustomEmi': loan.customEmi,
+      'currentOutstanding': loan.outstanding,
     });
     return Loan(
       id: '',
-      name: name,
-      lender: lender,
-      type: type,
-      outstanding: principal,
-      original: principal,
-      rate: rate,
-      emi: emi,
-      emiDay: emiDay,
-      tenureMonths: months,
+      name: loan.name,
+      lender: loan.lender,
+      type: loan.type,
+      outstanding: loan.outstanding,
+      original: loan.original,
+      rate: loan.rate,
+      emi: loan.emi,
+      emiDay: loan.emiDay,
+      tenureMonths: loan.tenureMonths,
       startDate: start,
+      customEmi: loan.customEmi,
     );
   }
 
@@ -1101,6 +1091,11 @@ class FirestoreFinanceStore
         'startDate': firestoreDate(loan.startDate),
         'type': remoteLoanType(loan.type),
         'mobileLender': loan.lender,
+        // Previously these were never written back, so EMI-day edits were
+        // silently lost and outstanding corrections never reached the cloud.
+        'mobileEmiDay': loan.emiDay,
+        'mobileCustomEmi': loan.customEmi,
+        'currentOutstanding': loan.outstanding,
       });
     } catch (error) {
       _error('Could not update loan: $error');
@@ -1123,9 +1118,24 @@ class FirestoreFinanceStore
     required LoanPaymentType type,
     required DateTime date,
     required String accountId,
+    double? interestOverride,
   }) async {
     try {
-      final name = asString(_loanDocs[loanId]?['name'], 'Loan');
+      final doc = _loanDocs[loanId];
+      final name = asString(doc?['name'], 'Loan');
+      // Current balance: prefer the live snapshot, fall back to the doc.
+      final outstanding =
+          _snapshot.loanById(loanId)?.outstanding ??
+          asDouble(doc?['currentOutstanding']);
+      final rate = asDouble(doc?['interestRate']);
+      final interest = interestOverride?.clamp(0.0, amount.abs())
+          ?? (type == LoanPaymentType.emi
+              ? math.min(amount.abs(), outstanding * rate / 1200)
+              : 0.0);
+      final principal = math.min(
+        outstanding,
+        math.max(0.0, amount.abs() - interest),
+      );
       await refs.transactions.add({
         'name': 'EMI Payment - $name',
         'amount': -amount.abs(),
@@ -1139,6 +1149,11 @@ class FirestoreFinanceStore
             : 'EMI payment',
         'createdAt': nowIso(),
         'isMock': false,
+      });
+      // Keep the authoritative balance on the loan doc in sync; the mapper
+      // prefers currentOutstanding over the payment-count heuristic.
+      await refs.loans.doc(loanId).update({
+        'currentOutstanding': math.max(0, outstanding - principal),
       });
     } catch (error) {
       _error('Could not record loan payment: $error');
@@ -1160,6 +1175,14 @@ class FirestoreFinanceStore
             );
       if (paymentIndex < 0 || paymentIndex >= entries.length) return;
       await refs.transactions.doc(entries[paymentIndex].key).delete();
+      // Restore the balance by the principal that payment carried.
+      final loan = _snapshot.loanById(loanId);
+      if (loan != null && paymentIndex < loan.payments.length) {
+        final restored = loan.outstanding + loan.payments[paymentIndex].principal;
+        await refs.loans.doc(loanId).update({
+          'currentOutstanding': restored,
+        });
+      }
     } catch (error) {
       _error('Could not delete loan payment: $error');
     }

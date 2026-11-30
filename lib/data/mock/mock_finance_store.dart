@@ -1157,38 +1157,25 @@ class MockFinanceStore
   // -------------------------------------------------------------- loans ---
 
   @override
-  Future<Loan> addLoan({
-    required String name,
-    required String lender,
-    required LoanType type,
-    required double principal,
-    required double rate,
-    required int years,
-    required int emiDay,
-  }) async {
-    final months = years * 12;
-    final emi = FinanceCalculator.emiFor(
-      principal,
-      rate,
-      months,
-    ).roundToDouble();
-    final loan = Loan(
-      id: 'loan-${_idCounter++}',
-      name: name,
-      lender: lender,
-      type: type,
-      outstanding: principal,
-      original: principal,
-      rate: rate,
-      emi: emi,
-      emiDay: emiDay.clamp(1, 28),
-      tenureMonths: months,
-      startDate: DateTime.now(),
-      payments: [],
+  Future<Loan> addLoan(Loan loan) async {
+    final stored = Loan(
+      id: loan.id.isEmpty ? 'loan-${_idCounter++}' : loan.id,
+      name: loan.name,
+      lender: loan.lender,
+      type: loan.type,
+      outstanding: loan.outstanding,
+      original: loan.original,
+      rate: loan.rate,
+      emi: loan.emi,
+      emiDay: loan.emiDay.clamp(1, 31),
+      tenureMonths: loan.tenureMonths,
+      startDate: loan.startDate,
+      customEmi: loan.customEmi,
+      payments: List.of(loan.payments),
     );
-    _loans.add(loan);
+    _loans.add(stored);
     _commit();
-    return loan;
+    return stored;
   }
 
   @override
@@ -1212,26 +1199,20 @@ class MockFinanceStore
     required LoanPaymentType type,
     required DateTime date,
     required String accountId,
+    double? interestOverride,
   }) async {
     final loan = _loans.where((l) => l.id == loanId).firstOrNullX;
     if (loan == null || amount <= 0) return;
-    final interest = type == LoanPaymentType.emi
-        ? math.min(
-            amount,
-            (loan.outstanding * loan.rate / 1200).roundToDouble(),
-          )
-        : 0.0;
-    final principal = math.min(loan.outstanding, amount - interest);
-    loan.payments.add(
-      LoanPayment(
-        date: date,
-        amount: amount,
-        type: type,
-        interest: interest,
-        principal: principal,
-      ),
-    );
-    loan.outstanding = math.max(0, loan.outstanding - principal);
+    final interest = interestOverride
+        ?.clamp(0.0, amount)
+        ?? (type == LoanPaymentType.emi
+            ? math.min(
+                amount,
+                (loan.outstanding * loan.rate / 1200).roundToDouble(),
+              )
+            : 0.0);
+    // Clamp both sides: an underpayment must never push the balance up.
+    final principal = math.min(loan.outstanding, math.max(0.0, amount - interest));
     final tx = Transaction(
       id: 'tx-${_txCounter++}',
       merchant:
@@ -1244,6 +1225,17 @@ class MockFinanceStore
     );
     _transactions.add(tx);
     _applyAccountDelta(tx, 1);
+    loan.payments.add(
+      LoanPayment(
+        date: date,
+        amount: amount,
+        type: type,
+        interest: interest,
+        principal: principal,
+        ledgerTxId: tx.id,
+      ),
+    );
+    loan.outstanding = math.max(0, loan.outstanding - principal);
     _commit();
   }
 
@@ -1257,12 +1249,21 @@ class MockFinanceStore
     }
     final payment = loan.payments.removeAt(paymentIndex);
     loan.outstanding += payment.principal;
-    final txIndex = _transactions.indexWhere(
-      (t) =>
-          t.amount == -payment.amount &&
-          t.merchant.startsWith(loan.name) &&
-          dateOnly(t.date).isAtSameMomentAs(dateOnly(payment.date)),
-    );
+    // Prefer the exact linked transaction; fall back to the legacy heuristic
+    // for payments recorded before ledgerTxId existed.
+    var txIndex = -1;
+    final txId = payment.ledgerTxId;
+    if (txId != null && txId.isNotEmpty) {
+      txIndex = _transactions.indexWhere((t) => t.id == txId);
+    }
+    if (txIndex < 0) {
+      txIndex = _transactions.indexWhere(
+        (t) =>
+            t.amount == -payment.amount &&
+            t.merchant.startsWith(loan.name) &&
+            dateOnly(t.date).isAtSameMomentAs(dateOnly(payment.date)),
+      );
+    }
     if (txIndex >= 0) {
       final tx = _transactions.removeAt(txIndex);
       _applyAccountDelta(tx, -1);

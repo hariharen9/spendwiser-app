@@ -303,9 +303,10 @@ Loan loanFromDoc(
     original: original,
     rate: rate,
     emi: emi,
-    emiDay: asInt(data['emiDay'], start.day).clamp(1, 31),
+    emiDay: asInt(data['mobileEmiDay'], asInt(data['emiDay'], start.day)).clamp(1, 31),
     tenureMonths: months > 0 ? months : null,
     startDate: start,
+    customEmi: asBool(data['mobileCustomEmi']),
     payments: payments,
   );
 }

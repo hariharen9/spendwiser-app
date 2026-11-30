@@ -1,15 +1,10 @@
 import '../models/loan.dart';
 
 abstract interface class ILoanRepository {
-  Future<Loan> addLoan({
-    required String name,
-    required String lender,
-    required LoanType type,
-    required double principal,
-    required double rate,
-    required int years,
-    required int emiDay,
-  });
+  /// Persists a fully constructed loan. Repositories assign the id when it is
+  /// empty; the returned Loan carries the stored id ('' for Firestore, where
+  /// the id arrives via the snapshot listener).
+  Future<Loan> addLoan(Loan loan);
 
   Future<void> updateLoan(Loan loan);
 
@@ -21,6 +16,10 @@ abstract interface class ILoanRepository {
     required LoanPaymentType type,
     required DateTime date,
     required String accountId,
+
+    /// Explicit interest portion. Null → computed as
+    /// min(amount, outstanding × rate / 12) for EMIs and 0 for prepayments.
+    double? interestOverride,
   });
 
   Future<void> deleteLoanPayment(String loanId, int paymentIndex);

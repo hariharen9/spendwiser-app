@@ -376,9 +376,31 @@ class _LoanList extends ConsumerWidget {
                               weight: FontWeight.w500,
                             ),
                           ),
-                          Text(
-                            '${item.loan.lender} · ${item.loan.type.label} · ${item.loan.rate}%',
-                            style: AppTypography.sans(size: 12, color: c.mu),
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '${item.loan.lender} · ${item.loan.type.label} · ${item.loan.rate}%',
+                                  style: AppTypography.sans(
+                                    size: 12,
+                                    color: c.mu,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (item.due.missedEmis > 0) ...[
+                                const SizedBox(width: 6),
+                                Text(
+                                  '· ${item.due.missedEmis} missed',
+                                  style: AppTypography.sans(
+                                    size: 12,
+                                    color: c.co,
+                                    weight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ],
                       ),
@@ -724,6 +746,43 @@ class _Overview extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!amortization.sustainable)
+          AppCard(
+            border: Border.all(color: c.co),
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                SpendIcon('debt', size: 16, color: c.co),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'This EMI does not cover the monthly interest — at this '
+                    'pace the balance grows instead of shrinking. Increase '
+                    'the EMI or the payment will never clear the loan.',
+                    style: AppTypography.sans(size: 12, color: c.tx),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (due.missedEmis > 0)
+          AppCard(
+            border: Border.all(color: c.co),
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                SpendIcon('calendar', size: 16, color: c.co),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '${due.missedEmis} EMI${due.missedEmis == 1 ? '' : 's'} missed. '
+                    'Use Record payment → EMIs to catch up.',
+                    style: AppTypography.sans(size: 12, color: c.tx),
+                  ),
+                ),
+              ],
+            ),
+          ),
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -824,7 +883,10 @@ class _Overview extends StatelessWidget {
         MetricGrid(
           children: [
             stat('Interest rate', '${loan.rate}% p.a.'),
-            stat('EMIs left', '${amortization.months}'),
+            stat(
+              'EMIs left',
+              amortization.sustainable ? '${amortization.months}' : '—',
+            ),
             stat('Ends', '${monthShort[endDate.month - 1]} ${endDate.year}'),
             stat('EMI day', '${loan.emiDay}th each month'),
             stat('Interest paid so far', rupee(interestPaid)),

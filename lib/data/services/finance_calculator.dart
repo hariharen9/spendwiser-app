@@ -304,24 +304,96 @@ abstract final class FinanceCalculator {
 
   // ----------------------------------------------------------------- loans ---
 
+  /// The EMI due date within [month], clamping days 29–31 to the month's last
+  /// day instead of rolling over into the next month.
+  static DateTime emiDateInMonth(DateTime month, int emiDay) {
+    final lastDay = DateTime(month.year, month.month + 1, 0).day;
+    return DateTime(month.year, month.month, emiDay.clamp(1, lastDay));
+  }
+
+  /// Full months between a loan's start month and [today]'s month.
+  static int monthsFromStart(Loan loan, DateTime today) {    final start = DateTime(loan.startDate.year, loan.startDate.month);
+    final current = DateTime(today.year, today.month);
+    return (current.year - start.year) * 12 + current.month - start.month;
+  }
+
+  /// The [count] most recent scheduled EMI due dates on or before [today],
+  /// oldest first. Used to backfill missed EMIs with their real due dates.
+  static List<DateTime> recentEmiDates(Loan loan, int count, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final today = todayFrom(n);
+    final startMonth = firstEmiMonth(loan.startDate);
+    final dates = <DateTime>[];
+    var month = DateTime(today.year, today.month);
+    var guard = 0;
+    while (dates.length < count && guard++ < 240) {
+      if (!month.isBefore(startMonth)) {
+        final due = emiDateInMonth(month, loan.emiDay);
+        if (!due.isAfter(today)) dates.add(due);
+      }
+      month = DateTime(month.year, month.month - 1);
+    }
+    return dates.reversed.toList(growable: false);
+  }
+
+  /// Months needed to clear [balance] at [emi] per month with [annualRate].
+  /// Returns 0 when the payment cannot cover the interest (stalled loan).
+  static int solveTenureMonths(double balance, double annualRate, double emi) {
+    if (balance <= 0 || emi <= 0) return 0;
+    final monthlyRate = annualRate / 1200;
+    if (emi <= balance * monthlyRate) return 0;
+    return amortize(balance: balance, annualRate: annualRate, emi: emi, firstDue: DateTime.now())
+        .months;
+  }
+
+  /// First scheduled EMI month: the month **after** the start date — banks
+  /// bill the first EMI one month after disbursal. Keeps a loan created today
+  /// from instantly showing a missed EMI in its start month.
+  static DateTime firstEmiMonth(DateTime startDate) =>
+      DateTime(startDate.year, startDate.month + 1);
+
   static LoanDue loanDue(Loan loan, {DateTime? now}) {
     final n = now ?? DateTime.now();
     final today = todayFrom(n);
-    final lastEmi = loan.payments
-        .where((p) => p.type == LoanPaymentType.emi)
-        .fold<DateTime?>(null, (latest, p) {
-          if (latest == null || p.date.isAfter(latest)) return p.date;
-          return latest;
-        });
-    final paidThisMonth =
-        lastEmi != null && lastEmi.year == n.year && lastEmi.month == n.month;
-    final due = DateTime(
-      n.year,
-      n.month + (paidThisMonth ? 1 : 0),
-      loan.emiDay,
+    final paidMonths = <DateTime>{
+      for (final p in loan.payments)
+        if (p.type == LoanPaymentType.emi) DateTime(p.date.year, p.date.month),
+    };
+    final startMonth = firstEmiMonth(loan.startDate);
+
+    // Missed EMIs: scheduled slots strictly before today with no payment in
+    // that calendar month.
+    var missed = 0;
+    final elapsed = (today.year - startMonth.year) * 12 +
+        today.month -
+        startMonth.month;
+    for (var i = 0; i <= elapsed; i++) {
+      final month = DateTime(startMonth.year, startMonth.month + i);
+      if (paidMonths.contains(month)) continue;
+      if (emiDateInMonth(month, loan.emiDay).isBefore(today)) missed++;
+    }
+
+    // Next due: first unpaid scheduled slot on or after today.
+    DateTime? nextDue;
+    for (var i = 0; i <= 1200; i++) {
+      final month = DateTime(today.year, today.month + i);
+      if (month.isBefore(startMonth)) continue;
+      if (paidMonths.contains(month)) continue;
+      final dueDate = emiDateInMonth(month, loan.emiDay);
+      if (!dueDate.isBefore(today)) {
+        nextDue = dueDate;
+        break;
+      }
+    }
+    nextDue ??= emiDateInMonth(DateTime(today.year, today.month), loan.emiDay);
+
+    final days = dateOnly(nextDue).difference(today).inDays;
+    return LoanDue(
+      date: nextDue,
+      days: days,
+      overdue: missed > 0,
+      missedEmis: missed,
     );
-    final days = dateOnly(due).difference(today).inDays;
-    return LoanDue(date: due, days: days, overdue: due.isBefore(today));
   }
 
   static AmortizationResult amortize({
@@ -337,22 +409,23 @@ abstract final class FinanceCalculator {
     final entries = <AmortizationEntry>[];
     var interestTotal = 0.0;
     var month = 0;
+    final sustainable = remaining <= 1 || emi + extraMonthly > remaining * monthlyRate;
 
     while (remaining > 1 && month < 600) {
       month++;
       final interest = remaining * monthlyRate;
-      final principal = math
-          .min(emi + extraMonthly - interest, remaining)
-          .clamp(0.0, remaining);
-      if (principal <= 0) break;
+      final payment = math.min(emi + extraMonthly, remaining + interest);
+      // Negative when the payment cannot cover the interest: the unpaid
+      // interest compounds onto the balance so the schedule shows the debt
+      // running away instead of silently ending.
+      final principal = payment - interest;
       remaining -= principal;
       interestTotal += interest;
       entries.add(
         AmortizationEntry(
           month: month,
-          date: DateTime(
-            firstDue.year,
-            firstDue.month + month - 1,
+          date: emiDateInMonth(
+            DateTime(firstDue.year, firstDue.month + month - 1),
             firstDue.day,
           ),
           interest: interest,
@@ -365,6 +438,7 @@ abstract final class FinanceCalculator {
       months: month,
       interest: interestTotal,
       entries: entries,
+      sustainable: sustainable,
     );
   }
 
