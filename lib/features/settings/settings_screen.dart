@@ -19,7 +19,6 @@ import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/app_icons.dart';
 import '../../core/widgets/app_pill.dart';
-import '../../core/widgets/app_select.dart';
 import '../../core/widgets/app_toggle.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/field_label.dart';
@@ -28,14 +27,15 @@ import '../../core/widgets/profile_avatar.dart';
 import '../../core/widgets/section_caption.dart';
 import '../../core/widgets/segmented_control.dart';
 import '../../data/models/app_settings.dart';
-import '../../data/models/finance_snapshot.dart';
-import '../../data/persistence/pin_vault.dart';
 import '../../data/services/notifications_service.dart';
 import '../../data/sms/sms_inbox.dart';
 import '../../data/services/backup_service.dart';
 import '../home/customize_home_sheet.dart';
 import '../insights/services/ask_ai_client.dart';
-import '../shell/app_module.dart';
+import 'sheets/categories_sheet.dart';
+import 'sheets/navbar_sheet.dart';
+import 'sheets/pin_sheet.dart';
+import 'sheets/tags_sheet.dart';
 import '../sms/sms_settings_sheet.dart';
 import 'delete_account_sheet.dart';
 import 'shortcuts_sheet.dart';
@@ -201,14 +201,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'eye',
           title: 'Appearance',
           subtitle: 'Theme, accent and typeface',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingBlock(
+            SettingBlock(
               title: 'Theme',
               child: SegmentedControl<AppThemeMode>(
                 margin: EdgeInsets.zero,
@@ -221,15 +221,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ref.read(settingsProvider.notifier).patch(theme: value),
               ),
             ),
-            const _SettingsDivider(),
-            _SettingBlock(
+            const SettingsDivider(),
+            SettingBlock(
               title: 'Accent colour',
               child: Wrap(
                 spacing: 10,
                 runSpacing: 10,
                 children: [
                   for (final accent in AppColors.accents)
-                    _AccentDot(
+                    AccentDot(
                       color: accent,
                       selected: settings.accent == accent,
                       onTap: () {
@@ -242,8 +242,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
-            const _SettingsDivider(),
-            _SettingBlock(
+            const SettingsDivider(),
+            SettingBlock(
               title: 'Typeface',
               child: SegmentedControl<AppFontMode>(
                 margin: EdgeInsets.zero,
@@ -259,14 +259,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'grid',
           title: 'Navigation',
           subtitle: 'Choose how you move around',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingBlock(
+            SettingBlock(
               title: 'Navigation style',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -296,7 +296,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             if (settings.navigation == AppNavigationMode.navbar)
-              _SettingsRow(
+              SettingsRow(
                 icon: 'grid',
                 title: 'Customize nav bar',
                 subtitle: [
@@ -307,19 +307,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 trailing: SpendIcon('chevronRight', size: 16, color: c.mu),
                 onTap: () => showAppSheet<void>(
                   context,
-                  (_) => const _NavbarCustomizeSheet(),
+                  (_) => const NavbarCustomizeSheet(),
                 ),
               ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'settings',
           title: 'Preferences',
           subtitle: 'How the app behaves',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'eyeOff',
               title: 'Hide balances',
               subtitle: 'Blur amounts across the app',
@@ -330,7 +330,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     .patch(hideBalances: value),
               ),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'sparkle',
               title: 'Haptics',
               subtitle: 'Vibrate on taps and actions',
@@ -340,7 +340,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ref.read(settingsProvider.notifier).patch(haptics: value),
               ),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'home',
               title: 'Customize Home',
               subtitle: 'Reorder or hide Home widgets',
@@ -349,14 +349,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'calendar',
           title: 'Notifications',
           subtitle: 'Reminders and weekly summaries',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'calendar',
               title: 'Reminder schedule',
               subtitle: notificationsOn == 0
@@ -371,27 +371,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'budget',
           title: 'Money',
           subtitle: 'Default account, categories and tags',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'accounts',
               title: 'Default account',
               subtitle: defaultAccountName ?? 'Automatic',
               onTap: () => _showDefaultAccount(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'budget',
               title: 'Categories',
               subtitle:
                   '$categoryCount categories · reorder, rename and recolour',
               onTap: () => _showCategories(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'receipt',
               title: 'Tags',
               subtitle: snapshot.tags.isEmpty
@@ -399,7 +399,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   : '${snapshot.tags.length} tags',
               onTap: () => _showTags(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'tools',
               title: 'Shortcuts',
               subtitle: '${snapshot.shortcuts.length} quick actions',
@@ -408,14 +408,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'sparkle',
           title: 'Automation',
           subtitle: 'Bank SMS capture',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'receipt',
               title: 'Bank SMS capture',
               subtitle: settings.smsCaptureEnabled
@@ -434,14 +434,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'sparkle',
           title: 'Ask Spendwiser AI',
           subtitle: 'Optional BYOK · works offline without a key',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'sparkle',
               title: 'AI provider (BYOK)',
               subtitle: settings.hasAiKey
@@ -456,14 +456,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'lock',
           title: 'Security',
           subtitle: 'App lock and biometrics',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'lock',
               title: 'App lock',
               subtitle: security.hasPin
@@ -475,7 +475,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               onTap: () => _showPinVault(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'faceId',
               title: 'Lock now',
               subtitle: security.isLockEnabled
@@ -493,26 +493,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'vault',
           title: 'Data & backup',
           subtitle: 'Cloud sync, exports and recovery',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'vault',
               title: 'Cloud sync',
               subtitle: email,
               trailing: const AppPill(label: 'Cloud', active: true),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'download',
               title: 'Export data',
               subtitle: 'CSV, PDF, XLSX or full JSON',
               onTap: () => _showExport(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'upload',
               title: 'Backup & restore',
               subtitle: lastBackup == null
@@ -520,7 +520,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   : 'Last backup ${lastBackup[1]}',
               onTap: () => _showBackup(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'receipt',
               title: 'Backup history',
               subtitle: backupCount == 0
@@ -528,7 +528,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   : '$backupCount saved backup${backupCount == 1 ? '' : 's'}',
               onTap: () => _showHistory(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'sparkle',
               title: snapshot.hasMockData
                   ? 'Clear demo data'
@@ -541,7 +541,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ? _clearMockData(context)
                   : _loadDemoData(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'trash',
               title: 'Erase all data',
               subtitle: 'Remove everything from your account',
@@ -551,20 +551,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'accounts',
           title: 'Account',
           subtitle: 'Your Spendwiser identity',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'arrowRight',
               title: 'Sign out',
               subtitle: 'Clear local SMS queue and sign out',
               onTap: () => _showSignOut(context),
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'trash',
               title: 'Delete account',
               subtitle: 'Remove your account and cloud data',
@@ -574,19 +574,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
         ),
-        _SettingsSectionHeader(
+        SettingsSectionHeader(
           icon: 'settings',
           title: 'About',
           subtitle: 'App information',
         ),
-        _SettingsCard(
+        SettingsCard(
           children: [
-            _SettingsRow(
+            SettingsRow(
               icon: 'sparkle',
               title: 'Spendwiser',
               subtitle: 'Version 1.0.0',
             ),
-            _SettingsRow(
+            SettingsRow(
               icon: 'refresh',
               title: 'Replay welcome',
               subtitle: 'See the intro again',
@@ -792,9 +792,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             )
           else
-            _SettingsCard(
+            SettingsCard(
               children: [
-                _SettingsRow(
+                SettingsRow(
                   icon: 'settings',
                   title: 'Automatic',
                   subtitle: 'Use the merchant’s last account, or the first one',
@@ -812,7 +812,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   },
                 ),
                 for (var i = 0; i < snapshot.accounts.length; i++)
-                  _SettingsRow(
+                  SettingsRow(
                     icon: 'accounts',
                     title: snapshot.accounts[i].name,
                     subtitle:
@@ -843,11 +843,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   void _showCategories(BuildContext context) {
-    showAppSheet<void>(context, (sheetContext) => const _CategoriesSheet());
+    showAppSheet<void>(context, (sheetContext) => const CategoriesSheet());
   }
 
   void _showTags(BuildContext context) {
-    showAppSheet<void>(context, (sheetContext) => const _TagsSheet());
+    showAppSheet<void>(context, (sheetContext) => const TagsSheet());
   }
 
   void _showNotifications(BuildContext context) {
@@ -870,25 +870,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               AppCard(
                 child: Column(
                   children: [
-                    _ToggleRow(
+                    ToggleRow(
                       label: 'Bill reminders',
                       detail: '2 days before anything is due',
                       value: bill,
                       onChanged: (value) => setSheetState(() => bill = value),
                     ),
-                    _ToggleRow(
+                    ToggleRow(
                       label: 'Budget alerts',
                       detail: 'When an envelope crosses its alert level',
                       value: alerts,
                       onChanged: (value) => setSheetState(() => alerts = value),
                     ),
-                    _ToggleRow(
+                    ToggleRow(
                       label: 'Daily check-in',
                       detail: 'A nudge to log today\'s spends',
                       value: daily,
                       onChanged: (value) => setSheetState(() => daily = value),
                     ),
-                    _ToggleRow(
+                    ToggleRow(
                       label: 'Weekly digest',
                       detail: 'Sunday summary of your week',
                       value: digest,
@@ -1239,7 +1239,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               AppCard(
                 child: Column(
                   children: [
-                    _ToggleRow(
+                    ToggleRow(
                       label: 'App PIN',
                       detail: hasPin ? '4-digit PIN configured' : 'Not set',
                       value: hasPin,
@@ -1262,11 +1262,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             },
                           );
                         } else {
-                          _showPinSetup(context, mode: _PinSheetMode.setup);
+                          _showPinSetup(context, mode: PinSheetMode.setup);
                         }
                       },
                     ),
-                    _ToggleRow(
+                    ToggleRow(
                       label: 'Face ID / Fingerprint',
                       detail: !security.biometricsSupported
                           ? 'Not available on device'
@@ -1320,7 +1320,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         centered: true,
                         onTap: () {
                           Navigator.of(sheetContext).pop();
-                          _showPinSetup(context, mode: _PinSheetMode.change);
+                          _showPinSetup(context, mode: PinSheetMode.change);
                         },
                       ),
                   ],
@@ -1370,7 +1370,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   label: 'Set 4-digit PIN',
                   onTap: () {
                     Navigator.of(sheetContext).pop();
-                    _showPinSetup(context, mode: _PinSheetMode.setup);
+                    _showPinSetup(context, mode: PinSheetMode.setup);
                   },
                 )
               else
@@ -1391,9 +1391,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   void _showPinSetup(
     BuildContext context, {
-    _PinSheetMode mode = _PinSheetMode.setup,
+    PinSheetMode mode = PinSheetMode.setup,
   }) {
-    showAppSheet<void>(context, (sheetContext) => _PinSetupSheet(mode: mode));
+    showAppSheet<void>(context, (sheetContext) => PinSetupSheet(mode: mode));
   }
 
   void _showPinVerification(
@@ -1404,8 +1404,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }) {
     showAppSheet<void>(
       context,
-      (sheetContext) => _PinSetupSheet(
-        mode: _PinSheetMode.verify,
+      (sheetContext) => PinSetupSheet(
+        mode: PinSheetMode.verify,
         titleOverride: title,
         subtitleOverride: subtitle,
         onVerified: () {
@@ -1440,9 +1440,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onChanged: (value) => setSheetState(() => range = value),
               ),
               const SizedBox(height: 12),
-              _SettingsCard(
+              SettingsCard(
                 children: [
-                  _SettingsRow(
+                  SettingsRow(
                     icon: 'ledger',
                     title: 'Ledger · CSV',
                     subtitle: 'Transactions in the selected range',
@@ -1451,7 +1451,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       _export('Ledger · CSV', range: range);
                     },
                   ),
-                  _SettingsRow(
+                  SettingsRow(
                     icon: 'receipt',
                     title: 'Annual summary · PDF',
                     subtitle: 'Income, spend and category totals',
@@ -1460,7 +1460,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       _export('Annual summary · PDF', range: range);
                     },
                   ),
-                  _SettingsRow(
+                  SettingsRow(
                     icon: 'cards',
                     title: 'Statements · XLSX',
                     subtitle: 'Card statements in the selected range',
@@ -1469,7 +1469,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       _export('Statements · XLSX', range: range);
                     },
                   ),
-                  _SettingsRow(
+                  SettingsRow(
                     icon: 'vault',
                     title: 'Full backup · JSON',
                     subtitle: 'Everything, compatible with the web app',
@@ -1507,9 +1507,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             subtitle: 'Full JSON backups, compatible with the web app.',
           ),
           const SizedBox(height: 12),
-          _SettingsCard(
+          SettingsCard(
             children: [
-              _SettingsRow(
+              SettingsRow(
                 icon: 'upload',
                 title: 'Create full backup',
                 subtitle: 'Export accounts, transactions, budgets and more',
@@ -1518,7 +1518,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _export('Full backup · JSON');
                 },
               ),
-              _SettingsRow(
+              SettingsRow(
                 icon: 'download',
                 title: 'Restore from backup',
                 subtitle: 'Pick a JSON backup file',
@@ -1566,10 +1566,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             )
           else
-            _SettingsCard(
+            SettingsCard(
               children: [
                 for (var i = 0; i < entries.length; i++)
-                  _SettingsRow(
+                  SettingsRow(
                     icon: 'check',
                     title: entries[i][0],
                     subtitle: entries[i][1],
@@ -1697,8 +1697,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
-class _SettingsSectionHeader extends StatelessWidget {
-  const _SettingsSectionHeader({
+class SettingsSectionHeader extends StatelessWidget {
+  const SettingsSectionHeader({
     required this.icon,
     required this.title,
     this.subtitle,
@@ -1752,8 +1752,8 @@ class _SettingsSectionHeader extends StatelessWidget {
   }
 }
 
-class _SettingsCard extends StatelessWidget {
-  const _SettingsCard({required this.children});
+class SettingsCard extends StatelessWidget {
+  const SettingsCard({required this.children});
 
   final List<Widget> children;
 
@@ -1768,8 +1768,8 @@ class _SettingsCard extends StatelessWidget {
   }
 }
 
-class _SettingsRow extends StatelessWidget {
-  const _SettingsRow({
+class SettingsRow extends StatelessWidget {
+  const SettingsRow({
     required this.icon,
     required this.title,
     this.subtitle,
@@ -1851,8 +1851,8 @@ class _SettingsRow extends StatelessWidget {
   }
 }
 
-class _SettingBlock extends StatelessWidget {
-  const _SettingBlock({required this.title, required this.child});
+class SettingBlock extends StatelessWidget {
+  const SettingBlock({required this.title, required this.child});
 
   final String title;
   final Widget child;
@@ -1876,8 +1876,8 @@ class _SettingBlock extends StatelessWidget {
   }
 }
 
-class _SettingsDivider extends StatelessWidget {
-  const _SettingsDivider();
+class SettingsDivider extends StatelessWidget {
+  const SettingsDivider();
 
   @override
   Widget build(BuildContext context) {
@@ -1885,8 +1885,8 @@ class _SettingsDivider extends StatelessWidget {
   }
 }
 
-class _AccentDot extends StatelessWidget {
-  const _AccentDot({
+class AccentDot extends StatelessWidget {
+  const AccentDot({
     required this.color,
     required this.selected,
     required this.onTap,
@@ -1930,8 +1930,8 @@ class _AccentDot extends StatelessWidget {
   }
 }
 
-class _ToggleRow extends StatelessWidget {
-  const _ToggleRow({
+class ToggleRow extends StatelessWidget {
+  const ToggleRow({
     required this.label,
     required this.detail,
     required this.value,
@@ -1971,1226 +1971,6 @@ class _ToggleRow extends StatelessWidget {
           AppToggle(value: value, onChanged: onChanged),
         ],
       ),
-    );
-  }
-}
-
-class _CategoriesSheet extends ConsumerStatefulWidget {
-  const _CategoriesSheet();
-
-  @override
-  ConsumerState<_CategoriesSheet> createState() => _CategoriesSheetState();
-}
-
-class _CategoriesSheetState extends ConsumerState<_CategoriesSheet> {
-  final _nameController = TextEditingController();
-  Color _selectedColor = AppColors.categoryPalette.first;
-  bool _showAdd = false;
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    super.dispose();
-  }
-
-  void _add() {
-    final name = _nameController.text.trim();
-    if (name.isEmpty) {
-      ref.read(toastProvider.notifier).show('Enter a category name');
-      return;
-    }
-    final existing = ref.read(settingsProvider).categories;
-    if (existing.containsKey(name)) {
-      ref.read(toastProvider.notifier).show('Category "$name" already exists');
-      return;
-    }
-    ref.read(settingsProvider.notifier).addCategory(name, _selectedColor);
-    ref.read(toastProvider.notifier).show('Added category "$name"');
-    _nameController.clear();
-    setState(() => _showAdd = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    final settings = ref.watch(settingsProvider);
-    final snapshot = ref.watch(financeSnapshotProvider);
-    final categories = settings.categories.entries.toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SheetTitle(
-          'Categories',
-          subtitle: 'Tap to edit, drag handle to reorder.',
-        ),
-        const SizedBox(height: 12),
-        AppCard(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: ReorderableListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            buildDefaultDragHandles: false,
-            itemCount: categories.length,
-            // ignore: deprecated_member_use
-            onReorder: (oldIndex, newIndex) {
-              Haptics.light();
-              ref
-                  .read(settingsProvider.notifier)
-                  .reorderCategories(oldIndex, newIndex);
-            },
-            itemBuilder: (context, i) {
-              final entry = categories[i];
-              final catName = entry.key;
-              final catColor = entry.value;
-              final count = snapshot.transactions
-                  .where((t) => t.category == catName)
-                  .length;
-
-              return Container(
-                key: ValueKey(catName),
-                decoration: BoxDecoration(
-                  border: i < categories.length - 1
-                      ? Border(bottom: BorderSide(color: c.ln))
-                      : null,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      ReorderableDragStartListener(
-                        index: i,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 12),
-                          child: Icon(
-                            Icons.drag_indicator_rounded,
-                            size: 18,
-                            color: c.mu.withValues(alpha: 0.7),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => _openEdit(context, catName, catColor),
-                          borderRadius: BorderRadius.circular(12),
-                          child: Row(
-                            children: [
-                              MerchantAvatar(
-                                merchant: catName,
-                                category: catName,
-                                size: 36,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      catName,
-                                      style: AppTypography.sans(
-                                        size: 15,
-                                        color: c.tx,
-                                        weight: FontWeight.w500,
-                                      ),
-                                    ),
-                                    Text(
-                                      count == 0
-                                          ? 'No transactions'
-                                          : '$count transaction${count == 1 ? '' : 's'}',
-                                      style: AppTypography.sans(
-                                        size: 12,
-                                        color: c.mu,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Container(
-                                width: 16,
-                                height: 16,
-                                decoration: BoxDecoration(
-                                  color: catColor,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: c.tx.withValues(alpha: 0.2),
-                                    width: 1.5,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              SpendIcon('chevronRight', size: 14, color: c.mu),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 16),
-        if (!_showAdd)
-          AppButton(
-            label: '+ Add Category',
-            onTap: () => setState(() => _showAdd = true),
-          )
-        else
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      'New Category',
-                      style: AppTypography.sans(
-                        size: 14,
-                        color: c.tx,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-                    const Spacer(),
-                    GestureDetector(
-                      onTap: () => setState(() => _showAdd = false),
-                      child: SpendIcon('close', size: 16, color: c.mu),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  height: 46,
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  decoration: BoxDecoration(
-                    color: c.c2,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  alignment: Alignment.center,
-                  child: TextField(
-                    controller: _nameController,
-                    textAlignVertical: TextAlignVertical.center,
-                    style: AppTypography.sans(size: 14, color: c.tx),
-                    autofocus: true,
-                    textCapitalization: TextCapitalization.words,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      contentPadding: EdgeInsets.zero,
-                      hintText: 'e.g. Groceries, Fitness, Pets…',
-                      hintStyle: AppTypography.sans(size: 13, color: c.mu),
-                      border: InputBorder.none,
-                    ),
-                    onSubmitted: (_) => _add(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text('Color', style: AppTypography.sans(size: 12, color: c.mu)),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  child: Row(
-                    children: [
-                      for (final color in AppColors.categoryPalette)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: GestureDetector(
-                            onTap: () {
-                              Haptics.light();
-                              setState(() => _selectedColor = color);
-                            },
-                            child: Container(
-                              width: 30,
-                              height: 30,
-                              decoration: BoxDecoration(
-                                color: color,
-                                shape: BoxShape.circle,
-                                border: _selectedColor == color
-                                    ? Border.all(color: c.tx, width: 2.5)
-                                    : null,
-                                boxShadow: _selectedColor == color
-                                    ? [
-                                        BoxShadow(
-                                          color: color.withValues(alpha: 0.4),
-                                          blurRadius: 6,
-                                          spreadRadius: 1,
-                                        ),
-                                      ]
-                                    : null,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                PrimaryButton(label: 'Add Category', onTap: _add),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-
-  void _openEdit(BuildContext context, String name, Color color) {
-    showAppSheet<void>(
-      context,
-      (sheetContext) => _EditCategorySheet(name: name, color: color),
-    );
-  }
-}
-
-class _EditCategorySheet extends ConsumerStatefulWidget {
-  const _EditCategorySheet({required this.name, required this.color});
-
-  final String name;
-  final Color color;
-
-  @override
-  ConsumerState<_EditCategorySheet> createState() => _EditCategorySheetState();
-}
-
-class _EditCategorySheetState extends ConsumerState<_EditCategorySheet> {
-  late final TextEditingController _controller;
-  late Color _color;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.name);
-    _color = widget.color;
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final newName = _controller.text.trim();
-    if (newName.isEmpty) {
-      ref.read(toastProvider.notifier).show('Category name cannot be empty');
-      return;
-    }
-    if (newName != widget.name) {
-      final existing = ref.read(settingsProvider).categories;
-      if (existing.containsKey(newName)) {
-        ref
-            .read(toastProvider.notifier)
-            .show('Category "$newName" already exists');
-        return;
-      }
-      await ref
-          .read(transactionRepositoryProvider)
-          .renameCategory(widget.name, newName);
-      ref
-          .read(settingsProvider.notifier)
-          .editCategory(widget.name, newName, _color);
-    } else {
-      ref
-          .read(settingsProvider.notifier)
-          .editCategory(widget.name, widget.name, _color);
-    }
-    if (!mounted) return;
-    ref.read(toastProvider.notifier).show('Saved category');
-    Navigator.of(context).pop();
-  }
-
-  Future<void> _delete() async {
-    await ref.read(transactionRepositoryProvider).deleteCategory(widget.name);
-    if (!mounted) return;
-    ref.read(settingsProvider.notifier).deleteCategory(widget.name);
-    ref.read(toastProvider.notifier).show('Deleted "${widget.name}"');
-    Navigator.of(context).pop();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    final isProtected = widget.name == 'Transfer' || widget.name == 'Income';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SheetTitle(
-          'Edit Category',
-          subtitle: 'Update category name or accent color',
-        ),
-        const SizedBox(height: 12),
-        LabeledField(
-          label: 'Category name',
-          child: Container(
-            height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            decoration: BoxDecoration(
-              color: c.c2,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            alignment: Alignment.center,
-            child: TextField(
-              controller: _controller,
-              enabled: !isProtected,
-              textAlignVertical: TextAlignVertical.center,
-              style: AppTypography.sans(size: 14, color: c.tx),
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.zero,
-                hintText: 'Category name',
-                hintStyle: AppTypography.sans(size: 13, color: c.mu),
-                border: InputBorder.none,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        Text('Accent Color', style: AppTypography.sans(size: 12, color: c.mu)),
-        const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          physics: const BouncingScrollPhysics(),
-          child: Row(
-            children: [
-              for (final color in AppColors.categoryPalette)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: GestureDetector(
-                    onTap: () {
-                      Haptics.light();
-                      setState(() => _color = color);
-                    },
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: _color == color
-                            ? Border.all(color: c.tx, width: 2.5)
-                            : null,
-                        boxShadow: _color == color
-                            ? [
-                                BoxShadow(
-                                  color: color.withValues(alpha: 0.4),
-                                  blurRadius: 6,
-                                  spreadRadius: 1,
-                                ),
-                              ]
-                            : null,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        PrimaryButton(label: 'Save Changes', onTap: _save),
-        if (!isProtected) ...[
-          const SizedBox(height: 8),
-          AppButton(label: 'Delete Category', color: c.co, onTap: _delete),
-        ],
-      ],
-    );
-  }
-}
-
-class _TagsSheet extends ConsumerStatefulWidget {
-  const _TagsSheet();
-
-  @override
-  ConsumerState<_TagsSheet> createState() => _TagsSheetState();
-}
-
-class _TagsSheetState extends ConsumerState<_TagsSheet> {
-  bool _showAdd = false;
-  final _addController = TextEditingController();
-
-  @override
-  void dispose() {
-    _addController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _addTag() async {
-    final text = _addController.text.trim().replaceAll('#', '');
-    if (text.isEmpty) return;
-    await ref.read(transactionRepositoryProvider).addTag(text);
-    _addController.clear();
-    setState(() => _showAdd = false);
-  }
-
-  void _editTag(String tag) {
-    showAppSheet<void>(context, (_) => _EditTagSheet(tag: tag));
-  }
-
-  Widget _buildTagRow(
-    String tag,
-    int i,
-    FinanceSnapshot snapshot,
-    BuildContext context,
-  ) {
-    final c = context.spend;
-    final count = snapshot.transactions
-        .where((t) => t.tags.contains(tag))
-        .length;
-    final tagColor = AppColors.accents[i % AppColors.accents.length];
-
-    return Column(
-      children: [
-        InkWell(
-          onTap: () => _editTag(tag),
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
-            child: Row(
-              children: [
-                AppPill(label: '#$tag', color: tagColor, textColor: tagColor),
-                const Spacer(),
-                Text(
-                  count == 0 ? 'Not used' : '$count tagged',
-                  style: AppTypography.sans(size: 12, color: c.mu),
-                ),
-                const SizedBox(width: 8),
-                SpendIcon('chevronRight', size: 14, color: c.mu),
-              ],
-            ),
-          ),
-        ),
-        if (i < snapshot.tags.length - 1) Divider(color: c.ln, height: 1),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    final snapshot = ref.watch(financeSnapshotProvider);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const SheetTitle(
-              'Tags',
-              subtitle: 'Organize your transactions with custom tags',
-            ),
-            if (!_showAdd)
-              GestureDetector(
-                onTap: () => setState(() => _showAdd = true),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: c.ac,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    '+ Add',
-                    style: AppTypography.sans(
-                      size: 12,
-                      color: c.aci,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        if (_showAdd) ...[
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: c.c1,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: c.ln),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'New tag',
-                      style: AppTypography.sans(
-                        size: 13,
-                        color: c.tx,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () => setState(() => _showAdd = false),
-                      child: SpendIcon('close', size: 16, color: c.mu),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  height: 46,
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  decoration: BoxDecoration(
-                    color: c.c2,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  alignment: Alignment.center,
-                  child: TextField(
-                    controller: _addController,
-                    autofocus: true,
-                    textAlignVertical: TextAlignVertical.center,
-                    style: AppTypography.sans(size: 14, color: c.tx),
-                    onSubmitted: (_) => _addTag(),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      contentPadding: EdgeInsets.zero,
-                      border: InputBorder.none,
-                      hintText: 'e.g. Travel, Coffee, Medical, Pets…',
-                      hintStyle: AppTypography.sans(size: 13, color: c.mu),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                PrimaryButton(label: 'Save tag', onTap: _addTag),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-
-        if (snapshot.tags.isEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            alignment: Alignment.center,
-            child: Text(
-              'No tags yet. Tap "+ Add" to create one.',
-              style: AppTypography.sans(size: 13, color: c.mu),
-            ),
-          )
-        else
-          AppCard(
-            child: Column(
-              children: [
-                for (var i = 0; i < snapshot.tags.length; i++)
-                  _buildTagRow(snapshot.tags[i], i, snapshot, context),
-              ],
-            ),
-          ),
-        const SizedBox(height: 12),
-      ],
-    );
-  }
-}
-
-class _EditTagSheet extends ConsumerStatefulWidget {
-  const _EditTagSheet({required this.tag});
-
-  final String tag;
-
-  @override
-  ConsumerState<_EditTagSheet> createState() => _EditTagSheetState();
-}
-
-class _EditTagSheetState extends ConsumerState<_EditTagSheet> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.tag);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final next = _controller.text.trim().replaceAll('#', '');
-    if (next.isNotEmpty && next != widget.tag) {
-      await ref.read(transactionRepositoryProvider).renameTag(widget.tag, next);
-    }
-    if (!mounted) return;
-    Navigator.of(context).pop();
-  }
-
-  Future<void> _delete() async {
-    await ref.read(transactionRepositoryProvider).deleteTag(widget.tag);
-    if (!mounted) return;
-    Navigator.of(context).pop();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SheetTitle('Edit #${widget.tag}'),
-        const SizedBox(height: 12),
-        LabeledField(
-          label: 'Tag name',
-          child: Container(
-            height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            decoration: BoxDecoration(
-              color: c.c2,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            alignment: Alignment.center,
-            child: TextField(
-              controller: _controller,
-              textAlignVertical: TextAlignVertical.center,
-              style: AppTypography.sans(size: 14, color: c.tx),
-              decoration: InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.zero,
-                border: InputBorder.none,
-                hintText: 'Tag name',
-                hintStyle: AppTypography.sans(size: 13, color: c.mu),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        PrimaryButton(label: 'Save', onTap: _save),
-        const SizedBox(height: 8),
-        AppButton(
-          label: 'Delete tag',
-          color: c.co,
-          centered: true,
-          margin: EdgeInsets.zero,
-          onTap: _delete,
-        ),
-        const SizedBox(height: 8),
-      ],
-    );
-  }
-}
-
-enum _PinSheetMode { setup, change, verify }
-
-class _PinSetupSheet extends ConsumerStatefulWidget {
-  const _PinSetupSheet({
-    this.mode = _PinSheetMode.setup,
-    this.titleOverride,
-    this.subtitleOverride,
-    this.onVerified,
-  });
-
-  final _PinSheetMode mode;
-  final String? titleOverride;
-  final String? subtitleOverride;
-  final VoidCallback? onVerified;
-
-  @override
-  ConsumerState<_PinSetupSheet> createState() => _PinSetupSheetState();
-}
-
-class _PinSetupSheetState extends ConsumerState<_PinSetupSheet>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _shakeController;
-  late final Animation<double> _shakeAnimation;
-
-  int _step = 0;
-  String _pin = '';
-  String _firstNew = '';
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _shakeController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 380),
-    );
-    _shakeAnimation =
-        TweenSequence<double>([
-          TweenSequenceItem(tween: Tween(begin: 0.0, end: -12.0), weight: 1),
-          TweenSequenceItem(tween: Tween(begin: -12.0, end: 12.0), weight: 2),
-          TweenSequenceItem(tween: Tween(begin: 12.0, end: -8.0), weight: 2),
-          TweenSequenceItem(tween: Tween(begin: -8.0, end: 8.0), weight: 2),
-          TweenSequenceItem(tween: Tween(begin: 8.0, end: 0.0), weight: 1),
-        ]).animate(
-          CurvedAnimation(parent: _shakeController, curve: Curves.easeInOut),
-        );
-  }
-
-  @override
-  void dispose() {
-    _shakeController.dispose();
-    super.dispose();
-  }
-
-  String get _title {
-    if (widget.titleOverride != null && _step == 0) {
-      return widget.titleOverride!;
-    }
-    switch (widget.mode) {
-      case _PinSheetMode.setup:
-        return _step == 0 ? 'Set a 4-digit PIN' : 'Confirm your PIN';
-      case _PinSheetMode.change:
-        if (_step == 0) return 'Enter current PIN';
-        if (_step == 1) return 'Enter new 4-digit PIN';
-        return 'Confirm new PIN';
-      case _PinSheetMode.verify:
-        return widget.titleOverride ?? 'Enter your PIN';
-    }
-  }
-
-  String get _subtitle {
-    if (widget.subtitleOverride != null && _step == 0) {
-      return widget.subtitleOverride!;
-    }
-    switch (widget.mode) {
-      case _PinSheetMode.setup:
-        return _step == 0
-            ? 'Stored as an encrypted hash on this device only.'
-            : 'Re-enter your 4-digit PIN to confirm.';
-      case _PinSheetMode.change:
-        if (_step == 0) return 'Verify your identity to change PIN.';
-        if (_step == 1) return 'Choose a new 4-digit PIN.';
-        return 'Re-enter your new PIN to confirm.';
-      case _PinSheetMode.verify:
-        return widget.subtitleOverride ?? 'Verify your PIN to continue.';
-    }
-  }
-
-  void _triggerError(String msg) {
-    Haptics.heavy();
-    setState(() {
-      _error = msg;
-      _pin = '';
-    });
-    _shakeController.forward(from: 0);
-  }
-
-  void _append(String digit) {
-    if (_pin.length >= 4) return;
-    Haptics.light();
-    setState(() {
-      _error = null;
-      _pin += digit;
-    });
-
-    if (_pin.length == 4) {
-      _handleCompletePin();
-    }
-  }
-
-  void _backspace() {
-    if (_pin.isEmpty) return;
-    Haptics.light();
-    setState(() {
-      _error = null;
-      _pin = _pin.substring(0, _pin.length - 1);
-    });
-  }
-
-  void _handleCompletePin() {
-    final entered = _pin;
-    switch (widget.mode) {
-      case _PinSheetMode.setup:
-        if (_step == 0) {
-          setState(() {
-            _firstNew = entered;
-            _step = 1;
-            _pin = '';
-          });
-        } else {
-          if (entered == _firstNew) {
-            ref.read(securityProvider.notifier).setPin(entered).then((_) {
-              if (!mounted) return;
-              Haptics.medium();
-              ref.read(toastProvider.notifier).show('PIN set successfully');
-              Navigator.of(context).pop();
-            });
-          } else {
-            _triggerError('PINs do not match. Try again.');
-            setState(() {
-              _step = 0;
-              _firstNew = '';
-            });
-          }
-        }
-        break;
-
-      case _PinSheetMode.change:
-        if (_step == 0) {
-          if (PinVault.verify(entered)) {
-            Haptics.light();
-            setState(() {
-              _step = 1;
-              _pin = '';
-            });
-          } else {
-            _triggerError('Incorrect current PIN');
-          }
-        } else if (_step == 1) {
-          setState(() {
-            _firstNew = entered;
-            _step = 2;
-            _pin = '';
-          });
-        } else {
-          if (entered == _firstNew) {
-            ref.read(securityProvider.notifier).setPin(entered).then((_) {
-              if (!mounted) return;
-              Haptics.medium();
-              ref.read(toastProvider.notifier).show('PIN changed successfully');
-              Navigator.of(context).pop();
-            });
-          } else {
-            _triggerError('New PINs do not match. Try again.');
-            setState(() {
-              _step = 1;
-              _firstNew = '';
-            });
-          }
-        }
-        break;
-
-      case _PinSheetMode.verify:
-        if (PinVault.verify(entered)) {
-          Haptics.medium();
-          widget.onVerified?.call();
-        } else {
-          _triggerError('Incorrect PIN');
-        }
-        break;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SheetTitle(_title, subtitle: _subtitle),
-        const SizedBox(height: 12),
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              _error!,
-              textAlign: TextAlign.center,
-              style: AppTypography.sans(size: 13, color: c.co),
-            ),
-          ),
-        AnimatedBuilder(
-          animation: _shakeAnimation,
-          builder: (context, child) {
-            return Transform.translate(
-              offset: Offset(_shakeAnimation.value, 0),
-              child: child,
-            );
-          },
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(4, (index) {
-              final isFilled = index < _pin.length;
-              return AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                margin: const EdgeInsets.symmetric(horizontal: 8),
-                width: isFilled ? 16 : 14,
-                height: isFilled ? 16 : 14,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isFilled ? (_error != null ? c.co : c.ac) : c.c2,
-                  border: Border.all(
-                    color: isFilled ? (_error != null ? c.co : c.ac) : c.ln,
-                    width: 1.5,
-                  ),
-                ),
-              );
-            }),
-          ),
-        ),
-        const SizedBox(height: 24),
-        for (final row in [
-          ['1', '2', '3'],
-          ['4', '5', '6'],
-          ['7', '8', '9'],
-        ]) ...[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var i = 0; i < 3; i++) ...[
-                if (i > 0) const SizedBox(width: 24),
-                SizedBox(
-                  width: 72,
-                  height: 72,
-                  child: Pressable(
-                    onTap: () => _append(row[i]),
-                    scale: 0.92,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: c.c1.withValues(alpha: 0.9),
-                        border: Border.all(color: c.ln.withValues(alpha: 0.6)),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        row[i],
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: 'DMSans',
-                          fontSize: 26,
-                          fontWeight: FontWeight.w500,
-                          height: 1.0,
-                          color: c.tx,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 14),
-        ],
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const SizedBox(width: 72, height: 72),
-            const SizedBox(width: 24),
-            SizedBox(
-              width: 72,
-              height: 72,
-              child: Pressable(
-                onTap: () => _append('0'),
-                scale: 0.92,
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: c.c1.withValues(alpha: 0.9),
-                    border: Border.all(color: c.ln.withValues(alpha: 0.6)),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    '0',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'DMSans',
-                      fontSize: 26,
-                      fontWeight: FontWeight.w500,
-                      height: 1.0,
-                      color: c.tx,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 24),
-            SizedBox(
-              width: 72,
-              height: 72,
-              child: Pressable(
-                onTap: _backspace,
-                scale: 0.92,
-                child: Container(
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.transparent,
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(Icons.backspace_outlined, size: 26, color: c.tx),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-      ],
-    );
-  }
-}
-
-class _NavbarCustomizeSheet extends ConsumerWidget {
-  const _NavbarCustomizeSheet();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider);
-    final c = context.spend;
-    final left = settings.navbarLeft;
-    final right = settings.navbarRight;
-    final perSide = left.length >= 3 || right.length >= 3 ? 3 : 2;
-    final options = [
-      for (final module in AppModule.values)
-        AppSelectOption(module, module.label),
-    ];
-
-    void setPerSide(int count) {
-      Haptics.light();
-      if (count == 3) {
-        final nextLeft = List<AppModule>.from(left);
-        for (final fallback in expandedNavbarLeft) {
-          if (nextLeft.length >= 3) break;
-          if (!nextLeft.contains(fallback)) nextLeft.add(fallback);
-        }
-        while (nextLeft.length < 3) {
-          nextLeft.add(AppModule.home);
-        }
-        final nextRight = List<AppModule>.from(right);
-        for (final fallback in expandedNavbarRight) {
-          if (nextRight.length >= 3) break;
-          if (!nextRight.contains(fallback)) nextRight.add(fallback);
-        }
-        while (nextRight.length < 3) {
-          nextRight.add(AppModule.settings);
-        }
-        ref.read(settingsProvider.notifier).patch(
-          navbarLeft: nextLeft.take(3).toList(growable: false),
-          navbarRight: nextRight.take(3).toList(growable: false),
-        );
-      } else {
-        ref.read(settingsProvider.notifier).patch(
-          navbarLeft: left.take(2).toList(growable: false),
-          navbarRight: right.take(2).toList(growable: false),
-        );
-      }
-    }
-
-    void updateLeft(int index, AppModule module) {
-      final next = List<AppModule>.from(left);
-      if (index < next.length) {
-        next[index] = module;
-        ref.read(settingsProvider.notifier).patch(navbarLeft: next);
-      }
-    }
-
-    void updateRight(int index, AppModule module) {
-      final next = List<AppModule>.from(right);
-      if (index < next.length) {
-        next[index] = module;
-        ref.read(settingsProvider.notifier).patch(navbarRight: next);
-      }
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SheetTitle(
-          'Customize nav bar',
-          subtitle: 'Choose 2 or 3 tabs on each side of Apps.',
-        ),
-        const SizedBox(height: 16),
-        LabeledField(
-          label: 'Tabs per side',
-          child: SegmentedControl<int>(
-            margin: EdgeInsets.zero,
-            options: const [
-              SegmentedOption(2, '2 per side (5)'),
-              SegmentedOption(3, '3 per side (7)'),
-            ],
-            selected: perSide,
-            onChanged: setPerSide,
-          ),
-        ),
-        const SizedBox(height: 16),
-        LabeledField(
-          label: 'Left of Apps',
-          child: Column(
-            children: [
-              for (var i = 0; i < left.length; i++) ...[
-                AppSelect<AppModule>(
-                  value: left[i],
-                  options: options,
-                  onChanged: (value) {
-                    if (value != null) updateLeft(i, value);
-                  },
-                ),
-                if (i < left.length - 1) const SizedBox(height: 8),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: c.c2,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.ln),
-          ),
-          child: Row(
-            children: [
-              SpendIcon('grid', size: 16, color: c.ac),
-              const SizedBox(width: 10),
-              Text(
-                'Center: Apps (All modules)',
-                style: AppTypography.sans(
-                  size: 13,
-                  color: c.tx,
-                  weight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        LabeledField(
-          label: 'Right of Apps',
-          child: Column(
-            children: [
-              for (var i = 0; i < right.length; i++) ...[
-                AppSelect<AppModule>(
-                  value: right[i],
-                  options: options,
-                  onChanged: (value) {
-                    if (value != null) updateRight(i, value);
-                  },
-                ),
-                if (i < right.length - 1) const SizedBox(height: 8),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        Row(
-          children: [
-            Expanded(
-              child: AppButton(
-                label: 'Reset',
-                centered: true,
-                onTap: () {
-                  Haptics.light();
-                  ref.read(settingsProvider.notifier).patch(
-                    navbarLeft: defaultNavbarLeft,
-                    navbarRight: defaultNavbarRight,
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: PrimaryButton(
-                label: 'Done',
-                margin: EdgeInsets.zero,
-                onTap: () => Navigator.of(context).pop(),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-      ],
     );
   }
 }
