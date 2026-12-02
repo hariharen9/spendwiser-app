@@ -569,10 +569,14 @@ abstract final class FinanceCalculator {
 
   /// Projects liquid cash until the next expected income, net of upcoming
   /// bills and typical daily spending.
-  static CashRunway cashRunway(FinanceSnapshot snapshot, {DateTime? now}) {
+  static CashRunway cashRunway(
+    FinanceSnapshot snapshot, {
+    DateTime? now,
+    Iterable<String> excludedAccountIds = const [],
+  }) {
     final n = now ?? DateTime.now();
     final start = todayFrom(n);
-    final starting = snapshot.liquidAssets;
+    final starting = snapshot.liquidAssetsFor(excludedAccountIds);
     final nextIncome = _nextIncome(snapshot, start);
     final payday = nextIncome?.date;
     final expectedIncome = nextIncome?.amount ?? 0;
@@ -984,11 +988,21 @@ abstract final class FinanceCalculator {
     return value <= 0 ? 1 : value;
   }
 
-  static double runwayMonths(FinanceSnapshot snapshot, {DateTime? now}) =>
-      snapshot.liquidAssets / (avgDailySpend(snapshot, now: now) * 30);
+  static double runwayMonths(
+    FinanceSnapshot snapshot, {
+    DateTime? now,
+    Iterable<String> excludedAccountIds = const [],
+  }) =>
+      snapshot.liquidAssetsFor(excludedAccountIds) /
+      (avgDailySpend(snapshot, now: now) * 30);
 
-  static double bufferDays(FinanceSnapshot snapshot, {DateTime? now}) =>
-      snapshot.liquidAssets / avgDailySpend(snapshot, now: now);
+  static double bufferDays(
+    FinanceSnapshot snapshot, {
+    DateTime? now,
+    Iterable<String> excludedAccountIds = const [],
+  }) =>
+      snapshot.liquidAssetsFor(excludedAccountIds) /
+      avgDailySpend(snapshot, now: now);
 
   static int streak(FinanceSnapshot snapshot, {DateTime? now}) {
     final days = <DateTime>{
@@ -1070,11 +1084,12 @@ abstract final class FinanceCalculator {
     FinanceSnapshot snapshot, {
     int days = 30,
     DateTime? now,
+    Iterable<String> excludedAccountIds = const [],
   }) {
     final n = now ?? DateTime.now();
     final upcoming = bills(snapshot, now: n);
     final income = avgMonthlyIncome(snapshot, now: n);
-    var balance = snapshot.liquidAssets;
+    var balance = snapshot.liquidAssetsFor(excludedAccountIds);
     final points = <CashFlowPoint>[];
     for (var d = 0; d < days; d++) {
       for (final bill in upcoming.where((b) => b.days == d)) {
@@ -1122,7 +1137,11 @@ abstract final class FinanceCalculator {
     return values;
   }
 
-  static HealthReport health(FinanceSnapshot snapshot, {DateTime? now}) {
+  static HealthReport health(
+    FinanceSnapshot snapshot, {
+    DateTime? now,
+    Iterable<String> excludedAccountIds = const [],
+  }) {
     final n = now ?? snapshot.generatedAt;
     final income = avgMonthlyIncome(snapshot, now: n) == 0
         ? (snapshot.flow(monthStart(n)).income == 0
@@ -1138,7 +1157,7 @@ abstract final class FinanceCalculator {
     final utilisation = snapshot.cardLimitTotal == 0
         ? 0.0
         : snapshot.cardDues / snapshot.cardLimitTotal;
-    final liquid = snapshot.liquidAssets;
+    final liquid = snapshot.liquidAssetsFor(excludedAccountIds);
     final disciplined = snapshot.budgets.isEmpty
         ? 100.0
         : snapshot.budgets.where((b) => b.spent <= b.limit).length /

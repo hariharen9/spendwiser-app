@@ -111,9 +111,23 @@ class FinanceSnapshot {
           cardDues -
           loanOutstanding);
 
-  double get liquidAssets => accounts
-      .where((a) => a.type != AccountType.investments)
-      .fold(0, (sum, account) => sum + account.balance);
+  static bool _isLiquid(Account account) =>
+      account.type != AccountType.investments;
+
+  /// Every non-investment balance, ignoring the user's hidden-from-balance
+  /// choices. Prefer [liquidAssetsFor] for money the user can actually spend.
+  double get liquidAssets =>
+      accounts.where(_isLiquid).fold(0, (sum, account) => sum + account.balance);
+
+  /// Cash-like balance forecasts start from, honouring the accounts the user
+  /// hid from Current Balance (`AppSettings.excludedBalanceAccountIds`).
+  double liquidAssetsFor(Iterable<String> excludedAccountIds) {
+    final excluded = excludedAccountIds.toSet();
+    if (excluded.isEmpty) return liquidAssets;
+    return accounts
+        .where((a) => _isLiquid(a) && !excluded.contains(a.id))
+        .fold(0, (sum, account) => sum + account.balance);
+  }
 
   double get monthlyEmis => loans.fold(0, (sum, loan) => sum + loan.emi);
 

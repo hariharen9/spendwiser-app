@@ -74,6 +74,7 @@ class _SpendWiserAiScreenState extends ConsumerState<SpendWiserAiScreen> {
         model: settings.effectiveAiModel,
         history: history,
         snapshot: snapshot,
+        excludedAccountIds: settings.excludedBalanceAccountIds,
       );
       if (!mounted) return;
       setState(() {

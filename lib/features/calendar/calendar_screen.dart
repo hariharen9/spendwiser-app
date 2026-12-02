@@ -204,7 +204,14 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               KeyValueRow(
                 label: 'Projected cash after bills',
                 value: AnimatedAmount(
-                  value: snapshot.liquidAssets + income - due,
+                  value:
+                      snapshot.liquidAssetsFor(
+                        ref
+                            .read(settingsProvider)
+                            .excludedBalanceAccountIds,
+                      ) +
+                      income -
+                      due,
                   formatter: (value) => formatINR(value),
                   style: AppTypography.serif(size: 22, color: c.tx),
                 ),

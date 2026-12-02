@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/state/providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/widgets/app_card.dart';
@@ -20,7 +22,13 @@ class HealthTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
-    final report = FinanceCalculator.health(snapshot);
+    final excluded = ProviderScope.containerOf(
+      context,
+    ).read(settingsProvider).excludedBalanceAccountIds;
+    final report = FinanceCalculator.health(
+      snapshot,
+      excludedAccountIds: excluded,
+    );
     final score = report.score;
 
     final (tierLabel, tierColor) = score >= 85
@@ -33,7 +41,8 @@ class HealthTab extends StatelessWidget {
 
     // Key financial ratios
     final monthlyBurn = math.max(1.0, FinanceCalculator.avgMonthlySpend(snapshot));
-    final emergencyRunwayMonths = (snapshot.liquidAssets / monthlyBurn).toStringAsFixed(1);
+    final emergencyRunwayMonths = (snapshot.liquidAssetsFor(excluded) / monthlyBurn)
+        .toStringAsFixed(1);
     final cardUtil = snapshot.cardLimitTotal > 0
         ? (snapshot.cardDues / snapshot.cardLimitTotal * 100).round()
         : 0;

@@ -73,6 +73,7 @@ class _AskSheetState extends ConsumerState<_AskSheet> {
       snapshot,
       trimmed,
       knownCategories: settings.categories.keys,
+      excludedAccountIds: settings.excludedBalanceAccountIds,
     );
     setState(() {
       _local = local;
@@ -106,6 +107,7 @@ class _AskSheetState extends ConsumerState<_AskSheet> {
         model: settings.effectiveAiModel,
         history: List.of(_chatHistory),
         snapshot: snapshot,
+        excludedAccountIds: settings.excludedBalanceAccountIds,
       );
       if (!mounted || id != _requestId) return;
       _chatHistory.add(AiChatMessage(role: 'assistant', text: reply.text));

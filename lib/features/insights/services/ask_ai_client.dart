@@ -84,13 +84,18 @@ abstract final class AskAiClient {
     FinanceSnapshot snapshot, {
     required String query,
     DateTime? now,
+    Iterable<String> excludedAccountIds = const [],
   }) {
     final n = now ?? DateTime.now();
     final thisMonth = DateTime(n.year, n.month, 1);
     final lastMonth = DateTime(n.year, n.month - 1, 1);
     final thisFlow = snapshot.flow(thisMonth);
     final lastFlow = snapshot.flow(lastMonth);
-    final runway = FinanceCalculator.cashRunway(snapshot, now: n);
+    final runway = FinanceCalculator.cashRunway(
+      snapshot,
+      now: n,
+      excludedAccountIds: excludedAccountIds,
+    );
     final safe = FinanceCalculator.safeToSpend(snapshot, now: n);
 
     final catThis = _topCategories(snapshot, thisMonth);
@@ -243,6 +248,7 @@ abstract final class AskAiClient {
     required List<AiChatMessage> history,
     required FinanceSnapshot snapshot,
     DateTime? now,
+    Iterable<String> excludedAccountIds = const [],
   }) async {
     if (provider == AiProvider.none || apiKey.trim().isEmpty) {
       throw const AskAiException('No AI API key configured in Settings.');
@@ -251,7 +257,12 @@ abstract final class AskAiClient {
       (m) => m.role == 'user',
       orElse: () => const AiChatMessage(role: 'user', text: ''),
     ).text;
-    final contextJson = buildContext(snapshot, query: latestQuery, now: now);
+    final contextJson = buildContext(
+      snapshot,
+      query: latestQuery,
+      now: now,
+      excludedAccountIds: excludedAccountIds,
+    );
     final messages = <AiChatMessage>[
       AiChatMessage(
         role: 'user',

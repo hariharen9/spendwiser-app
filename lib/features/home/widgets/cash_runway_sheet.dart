@@ -26,7 +26,10 @@ class _CashRunwaySheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.spend;
     final snapshot = ref.watch(financeSnapshotProvider);
-    final runway = FinanceCalculator.cashRunway(snapshot);
+    final runway = FinanceCalculator.cashRunway(
+      snapshot,
+      excludedAccountIds: ref.read(settingsProvider).excludedBalanceAccountIds,
+    );
     final noData = snapshot.accounts.isEmpty && snapshot.transactions.isEmpty;
     if (noData) {
       return const Column(

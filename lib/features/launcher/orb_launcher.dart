@@ -60,7 +60,13 @@ class _OrbLauncherState extends ConsumerState<OrbLauncher>
 
   String _metric(AppModule module, FinanceSnapshot s) {
     final now = DateTime.now();
-    final runway = FinanceCalculator.cashRunway(s, now: now);
+    final runway = FinanceCalculator.cashRunway(
+      s,
+      now: now,
+      excludedAccountIds: ref
+          .read(settingsProvider)
+          .excludedBalanceAccountIds,
+    );
     return switch (module) {
       AppModule.home =>
         runway.isShortfall

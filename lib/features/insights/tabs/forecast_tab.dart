@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/state/providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -71,7 +73,12 @@ class ForecastTab extends StatelessWidget {
     }
 
     // 30-Day Cash Runway Projection
-    final runway = FinanceCalculator.cashRunway(snapshot);
+    final runway = FinanceCalculator.cashRunway(
+      snapshot,
+      excludedAccountIds: ProviderScope.containerOf(
+        context,
+      ).read(settingsProvider).excludedBalanceAccountIds,
+    );
     final runwayValues = runway.points.map((p) => p.balance).toList();
     var lowestIndex = 0;
     for (var i = 1; i < runwayValues.length; i++) {

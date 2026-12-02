@@ -768,7 +768,12 @@ class _CashRunwayHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
-    final runway = FinanceCalculator.cashRunway(snapshot);
+    final runway = FinanceCalculator.cashRunway(
+      snapshot,
+      excludedAccountIds: ProviderScope.containerOf(
+        context,
+      ).read(settingsProvider).excludedBalanceAccountIds,
+    );
     final shortfall = runway.isShortfall;
     final noData = snapshot.accounts.isEmpty && snapshot.transactions.isEmpty;
     final tight = !shortfall && runway.lowestBalance < runway.dailySpend * 7;
@@ -1094,7 +1099,13 @@ class _StreakAndBuffer extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.spend;
     final now = DateTime.now();
-    final buffer = FinanceCalculator.bufferDays(snapshot, now: now).round();
+    final buffer = FinanceCalculator.bufferDays(
+      snapshot,
+      now: now,
+      excludedAccountIds: ProviderScope.containerOf(
+        context,
+      ).read(settingsProvider).excludedBalanceAccountIds,
+    ).round();
     final creep = FinanceCalculator.lifestyleCreep(snapshot, now: now);
     final incomeGrowth = FinanceCalculator.incomeGrowth(snapshot, now: now);
     final streak = FinanceCalculator.streak(snapshot, now: now);

@@ -71,6 +71,7 @@ abstract final class LocalAskEngine {
     FinanceSnapshot snapshot,
     String query, {
     Iterable<String> knownCategories = const [],
+    Iterable<String> excludedAccountIds = const [],
     DateTime? now,
   }) {
     final n = now ?? DateTime.now();
@@ -81,7 +82,11 @@ abstract final class LocalAskEngine {
     if (RegExp(
       r'\b(runway|cash\s*runway|safe\s*to\s*spend|shortfall|run\s*out|lowest\s*balance|payday)\b',
     ).hasMatch(q)) {
-      final runway = FinanceCalculator.cashRunway(snapshot, now: n);
+      final runway = FinanceCalculator.cashRunway(
+        snapshot,
+        now: n,
+        excludedAccountIds: excludedAccountIds,
+      );
       final safe = FinanceCalculator.safeToSpend(snapshot, now: n);
       final status = runway.isShortfall ? 'Shortfall' : 'Covered';
       return LocalAskResult(
