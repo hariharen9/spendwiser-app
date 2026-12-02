@@ -26,6 +26,7 @@ import '../repositories/i_split_repository.dart';
 import '../repositories/i_subscription_repository.dart';
 import '../repositories/i_transaction_repository.dart';
 import '../services/finance_calculator.dart';
+import '../services/loan_engine.dart';
 
 /// In-memory implementation of every repository contract.
 ///
@@ -555,76 +556,135 @@ class MockFinanceStore
   }
 
   void _seedLoanTransactions(DateTime now) {
-    _loans.addAll([
-      Loan(
+    final today = todayFrom(now);
+    final specs = <({String id, String name, String lender, LoanType type, double original, double rate, double emi, int emiDay, int tenure, DateTime start})>[
+      (
         id: 'loan-home',
         name: 'Home loan',
         lender: 'HDFC Bank',
         type: LoanType.home,
-        outstanding: 2150000,
         original: 2800000,
         rate: 8.5,
         emi: 24500,
         emiDay: 5,
-        tenureMonths: 240,
-        startDate: DateTime(now.year - 5, now.month, 5),
+        tenure: 240,
+        start: DateTime(now.year - 5, now.month, 5),
       ),
-      Loan(
+      (
         id: 'loan-car',
         name: 'Car loan',
         lender: 'Axis Bank',
         type: LoanType.car,
-        outstanding: 420000,
         original: 700000,
         rate: 9.2,
         emi: 14200,
         emiDay: 10,
-        tenureMonths: 60,
-        startDate: DateTime(now.year - 2, now.month - 3, 10),
+        tenure: 60,
+        start: DateTime(now.year - 2, now.month - 3, 10),
       ),
-      Loan(
+      (
         id: 'loan-personal',
         name: 'Personal loan',
         lender: 'SBI',
         type: LoanType.personal,
-        outstanding: 150000,
         original: 300000,
         rate: 13.5,
         emi: 6800,
         emiDay: 15,
-        tenureMonths: 60,
-        startDate: DateTime(now.year - 2, now.month - 9, 15),
+        tenure: 60,
+        start: DateTime(now.year - 2, now.month - 9, 15),
       ),
-    ]);
+    ];
 
-    for (final loan in _loans) {
+    for (final spec in specs) {
+      // Balance six months back is the anchor; the recent EMIs are the
+      // recorded log. Both use the same one-cycle-of-interest rule, so the
+      // demo balance reconciles exactly.
+      final anchorDate = DateTime(now.year, now.month - 6, 1);
+      final anchor = _balanceAt(
+        spec.original,
+        spec.rate,
+        spec.emi,
+        spec.start,
+        spec.emiDay,
+        anchorDate,
+      );
+      var loan = Loan(
+        id: spec.id,
+        name: spec.name,
+        lender: spec.lender,
+        type: spec.type,
+        outstanding: anchor,
+        original: spec.original,
+        rate: spec.rate,
+        emi: spec.emi,
+        emiDay: spec.emiDay,
+        tenureMonths: spec.tenure,
+        startDate: spec.start,
+        firstEmiDate: DateTime(spec.start.year, spec.start.month + 1, spec.emiDay),
+      );
+      loan = LoanEngine.anchored(loan, balance: anchor, date: anchorDate);
+
       final payments = <LoanPayment>[];
       for (var k = 5; k >= 0; k--) {
-        final date = DateTime(now.year, now.month - k, loan.emiDay, 12);
-        if (date.isAfter(now)) continue;
-        final interest = (loan.outstanding * loan.rate / 1200).round();
+        final due = LoanEngine.dateInMonth(
+          now.year,
+          now.month - k,
+          spec.emiDay,
+        );
+        if (due.isBefore(anchorDate) || due.isAfter(today)) continue;
+        final running = LoanEngine.normalized(
+          loan.copyWith(payments: List.of(payments)),
+        );
         payments.add(
-          LoanPayment(
-            date: date,
-            amount: loan.emi,
-            type: LoanPaymentType.emi,
-            interest: interest.toDouble(),
-            principal: loan.emi - interest,
+          LoanEngine.makePayment(
+            loan: running,
+            amount: spec.emi,
+            date: due,
+            kind: LoanPaymentKind.emi,
           ),
         );
         _transactions.add(
           Transaction(
             id: 'tx-${_txCounter++}',
-            merchant: '${loan.name} EMI',
+            merchant: '${spec.name} EMI',
             category: 'EMI',
-            amount: -loan.emi,
-            date: date,
+            amount: -spec.emi,
+            date: due,
             accountId: 'hdfc',
           ),
         );
       }
-      loan.payments = payments;
+      loan = LoanEngine.normalized(
+        loan.copyWith(payments: List.of(payments)),
+      );
+      _loans.add(loan);
     }
+  }
+
+  /// Balance of a loan after every EMI due strictly before [asOf], priced
+  /// with one month of interest per EMI (the app's transparent convention).
+  static double _balanceAt(
+    double original,
+    double rate,
+    double emi,
+    DateTime start,
+    int emiDay,
+    DateTime asOf,
+  ) {
+    var balance = original;
+    var month = DateTime(start.year, start.month + 1);
+    var guard = 0;
+    while (guard++ < 600) {
+      final due = DateTime(month.year, month.month, emiDay.clamp(1, 28));
+      if (!due.isBefore(asOf)) break;
+      final interest = (balance * rate / 1200).roundToDouble();
+      final principal = (emi - interest).clamp(0, balance);
+      balance -= principal;
+      if (balance <= 0) break;
+      month = DateTime(month.year, month.month + 1);
+    }
+    return balance;
   }
 
   // ------------------------------------------------------------- snapshot ---
@@ -1158,31 +1218,39 @@ class MockFinanceStore
 
   @override
   Future<Loan> addLoan(Loan loan) async {
-    final stored = Loan(
-      id: loan.id.isEmpty ? 'loan-${_idCounter++}' : loan.id,
-      name: loan.name,
-      lender: loan.lender,
-      type: loan.type,
-      outstanding: loan.outstanding,
-      original: loan.original,
-      rate: loan.rate,
-      emi: loan.emi,
-      emiDay: loan.emiDay.clamp(1, 31),
-      tenureMonths: loan.tenureMonths,
-      startDate: loan.startDate,
-      customEmi: loan.customEmi,
-      payments: List.of(loan.payments),
+    final stored = LoanEngine.normalized(
+      Loan(
+        id: loan.id.isEmpty ? 'loan-${_idCounter++}' : loan.id,
+        name: loan.name,
+        lender: loan.lender,
+        type: loan.type,
+        outstanding: loan.outstanding,
+        original: loan.original,
+        rate: loan.rate,
+        emi: loan.emi,
+        emiDay: loan.emiDay.clamp(1, 31),
+        tenureMonths: loan.tenureMonths,
+        startDate: loan.startDate,
+        customEmi: loan.customEmi,
+        payments: List.of(loan.payments),
+        firstEmiDate: loan.firstEmiDate,
+        balanceDate: loan.balanceDate,
+        anchor: loan.anchor,
+        nextDueOverride: loan.nextDueOverride,
+        completed: loan.completed,
+        completedOn: loan.completedOn,
+      ),
     );
     _loans.add(stored);
     _commit();
-    return stored;
+    return _copyLoan(stored);
   }
 
   @override
   Future<void> updateLoan(Loan loan) async {
     final index = _loans.indexWhere((l) => l.id == loan.id);
     if (index < 0) return;
-    _loans[index] = loan.copyWith(payments: List.of(loan.payments));
+    _loans[index] = LoanEngine.normalized(loan);
     _commit();
   }
 
@@ -1192,84 +1260,207 @@ class MockFinanceStore
     _commit();
   }
 
+  Loan? _loanById(String loanId) =>
+      _loans.where((l) => l.id == loanId).firstOrNullX;
+
+  String _paymentMerchant(Loan loan, LoanPaymentKind kind) => switch (kind) {
+    LoanPaymentKind.emi => '${loan.name} EMI',
+    LoanPaymentKind.partial => '${loan.name} part payment',
+    LoanPaymentKind.prepayment => '${loan.name} prepayment',
+  };
+
   @override
-  Future<void> recordLoanPayment({
-    required String loanId,
-    required double amount,
-    required LoanPaymentType type,
-    required DateTime date,
-    required String accountId,
-    double? interestOverride,
-  }) async {
-    final loan = _loans.where((l) => l.id == loanId).firstOrNullX;
-    if (loan == null || amount <= 0) return;
-    final interest = interestOverride
-        ?.clamp(0.0, amount)
-        ?? (type == LoanPaymentType.emi
-            ? math.min(
-                amount,
-                (loan.outstanding * loan.rate / 1200).roundToDouble(),
-              )
-            : 0.0);
-    // Clamp both sides: an underpayment must never push the balance up.
-    final principal = math.min(loan.outstanding, math.max(0.0, amount - interest));
-    final tx = Transaction(
-      id: 'tx-${_txCounter++}',
-      merchant:
-          '${loan.name}${type == LoanPaymentType.emi ? ' EMI' : ' prepayment'}',
-      category: 'EMI',
-      amount: -amount,
-      addedAt: DateTime.now(),
-      date: date,
-      accountId: accountId,
-    );
-    _transactions.add(tx);
-    _applyAccountDelta(tx, 1);
-    loan.payments.add(
-      LoanPayment(
+  Future<Loan> recordLoanPayment(LoanPaymentRequest request) async {
+    final loan = _loanById(request.loanId);
+    if (loan == null || request.amount <= 0) {
+      return loan == null ? _missingLoan() : _copyLoan(loan);
+    }
+    final count = request.catchUpCount.clamp(1, 24);
+    final dates = count > 1
+        ? LoanEngine.unpaidEmiDatesBefore(loan, request.date, count: count)
+        : const <DateTime>[];
+    final usedDates = dates.isEmpty ? <DateTime>[request.date] : dates;
+    final per = request.amount / usedDates.length;
+    var working = loan;
+    for (final date in usedDates) {
+      if (working.outstanding <= 0) break;
+      final tx = Transaction(
+        id: 'tx-${_txCounter++}',
+        merchant: _paymentMerchant(working, request.kind),
+        category: 'EMI',
+        amount: -per,
+        addedAt: DateTime.now(),
         date: date,
-        amount: amount,
-        type: type,
-        interest: interest,
-        principal: principal,
+        accountId: request.accountId.isEmpty ? null : request.accountId,
+      );
+      _transactions.add(tx);
+      _applyAccountDelta(tx, 1);
+      final payment = LoanEngine.makePayment(
+        loan: working,
+        amount: per,
+        date: date,
+        kind: request.kind,
+        interestOverride: usedDates.length == 1
+            ? request.interestOverride
+            : null,
         ledgerTxId: tx.id,
-      ),
-    );
-    loan.outstanding = math.max(0, loan.outstanding - principal);
+      );
+      working = LoanEngine.addPayment(working, payment);
+    }
+    _replaceLoan(working);
     _commit();
+    return _copyLoan(working);
   }
 
   @override
-  Future<void> deleteLoanPayment(String loanId, int paymentIndex) async {
-    final loan = _loans.where((l) => l.id == loanId).firstOrNullX;
-    if (loan == null ||
-        paymentIndex < 0 ||
-        paymentIndex >= loan.payments.length) {
-      return;
+  Future<Loan> editLoanPayment({
+    required String loanId,
+    required int index,
+    required double amount,
+    required DateTime date,
+    required LoanPaymentKind kind,
+    double? interestOverride,
+    String? accountId,
+  }) async {
+    final loan = _loanById(loanId);
+    if (loan == null) return _missingLoan();
+    if (index < 0 || index >= loan.payments.length) return _copyLoan(loan);
+    final old = loan.payments[index];
+    final without = LoanEngine.removePayment(loan, index);
+    final payment = LoanEngine.makePayment(
+      loan: without,
+      amount: amount,
+      date: date,
+      kind: kind,
+      interestOverride: interestOverride,
+      ledgerTxId: old.ledgerTxId,
+    );
+    var withPayment = LoanEngine.addPayment(without, payment);
+
+    if (old.ledgerTxId != null) {
+      final txIndex = _transactions.indexWhere(
+        (t) => t.id == old.ledgerTxId,
+      );
+      if (txIndex >= 0) {
+        final oldTx = _transactions[txIndex];
+        _applyAccountDelta(oldTx, -1);
+        final updated = Transaction(
+          id: oldTx.id,
+          merchant: _paymentMerchant(loan, kind),
+          category: oldTx.category,
+          amount: -payment.amount,
+          addedAt: oldTx.addedAt,
+          date: date,
+          accountId: accountId ?? oldTx.accountId,
+          note: oldTx.note,
+          tags: oldTx.tags,
+          hasReceipt: oldTx.hasReceipt,
+        );
+        _transactions[txIndex] = updated;
+        _applyAccountDelta(updated, 1);
+      }
     }
-    final payment = loan.payments.removeAt(paymentIndex);
-    loan.outstanding += payment.principal;
-    // Prefer the exact linked transaction; fall back to the legacy heuristic
-    // for payments recorded before ledgerTxId existed.
-    var txIndex = -1;
+    // Only create a ledger entry for payments that are meant to have one.
+    if (old.ledgerTxId == null && !old.imported && amount > 0) {
+      final tx = Transaction(
+        id: 'tx-${_txCounter++}',
+        merchant: _paymentMerchant(loan, kind),
+        category: 'EMI',
+        amount: -amount,
+        addedAt: DateTime.now(),
+        date: date,
+        accountId: accountId,
+      );
+      _transactions.add(tx);
+      _applyAccountDelta(tx, 1);
+      withPayment = LoanEngine.removePayment(
+        withPayment,
+        withPayment.payments.indexWhere((p) => identical(p, payment)),
+      );
+      withPayment = LoanEngine.addPayment(withPayment, payment.copyWithLedger(tx.id));
+    }
+    _replaceLoan(withPayment);
+    _commit();
+    return _copyLoan(withPayment);
+  }
+
+  @override
+  Future<Loan> deleteLoanPayment(String loanId, int paymentIndex) async {
+    final loan = _loanById(loanId);
+    if (loan == null) return _missingLoan();
+    if (paymentIndex < 0 || paymentIndex >= loan.payments.length) {
+      return _copyLoan(loan);
+    }
+    final payment = loan.payments[paymentIndex];
+    final next = LoanEngine.removePayment(loan, paymentIndex);
+    // Remove exactly this payment's own ledger transaction. Payments without
+    // a link (imported / seeded) leave the ledger untouched.
     final txId = payment.ledgerTxId;
     if (txId != null && txId.isNotEmpty) {
-      txIndex = _transactions.indexWhere((t) => t.id == txId);
+      final txIndex = _transactions.indexWhere((t) => t.id == txId);
+      if (txIndex >= 0) {
+        final tx = _transactions.removeAt(txIndex);
+        _applyAccountDelta(tx, -1);
+      }
     }
-    if (txIndex < 0) {
-      txIndex = _transactions.indexWhere(
-        (t) =>
-            t.amount == -payment.amount &&
-            t.merchant.startsWith(loan.name) &&
-            dateOnly(t.date).isAtSameMomentAs(dateOnly(payment.date)),
-      );
-    }
-    if (txIndex >= 0) {
-      final tx = _transactions.removeAt(txIndex);
-      _applyAccountDelta(tx, -1);
-    }
+    _replaceLoan(next);
     _commit();
+    return _copyLoan(next);
   }
+
+  @override
+  Future<Loan> reconcileLoan({
+    required String loanId,
+    required double balance,
+    required DateTime date,
+  }) async {
+    final loan = _loanById(loanId);
+    if (loan == null) return _missingLoan();
+    final next = LoanEngine.reconcile(loan, balance: balance, date: date);
+    _replaceLoan(next);
+    _commit();
+    return _copyLoan(next);
+  }
+
+  @override
+  Future<Loan> setLoanCompleted({
+    required String loanId,
+    required bool completed,
+    DateTime? on,
+  }) async {
+    final loan = _loanById(loanId);
+    if (loan == null) return _missingLoan();
+    final next = completed
+        ? LoanEngine.complete(loan, on: on)
+        : LoanEngine.reopen(loan);
+    _replaceLoan(next);
+    _commit();
+    return _copyLoan(next);
+  }
+
+  void _replaceLoan(Loan loan) {
+    final index = _loans.indexWhere((l) => l.id == loan.id);
+    if (index < 0) return;
+    _loans[index] = loan;
+  }
+
+  Loan _copyLoan(Loan loan) => LoanEngine.normalized(
+    loan.copyWith(payments: List.of(loan.payments)),
+  );
+
+  Loan _missingLoan() => Loan(
+    id: '',
+    name: '',
+    lender: '',
+    type: LoanType.other,
+    outstanding: 0,
+    original: 0,
+    rate: 0,
+    emi: 0,
+    emiDay: 1,
+    tenureMonths: null,
+    startDate: DateTime.now(),
+  );
 
   // ------------------------------------------------------------ budgets ---
 

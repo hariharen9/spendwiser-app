@@ -1,339 +1,1710 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/state/providers.dart';
-import '../../core/theme/app_colors.dart';
-import '../../core/theme/app_typography.dart';
-import '../../core/utils/currency_formatter.dart';
-import '../../core/utils/date_helpers.dart';
-import '../../core/widgets/app_bottom_sheet.dart';
-import '../../core/widgets/app_button.dart';
-import '../../core/widgets/app_pill.dart';
-import '../../core/widgets/app_select.dart';
-import '../../core/widgets/app_toggle.dart';
-import '../../core/widgets/app_icons.dart';
-import '../../core/widgets/common.dart';
-import '../../core/widgets/field_label.dart';
-import '../../core/widgets/premium_sheet.dart';
-import '../../core/widgets/pressable.dart';
-import '../../core/widgets/segmented_control.dart';
-import '../../data/models/loan.dart';
-import '../../data/services/finance_calculator.dart';
+import '../../../core/state/providers.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_typography.dart';
+import '../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/date_helpers.dart';
+import '../../../core/widgets/app_bottom_sheet.dart';
+import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/app_icons.dart';
+import '../../../core/widgets/app_pill.dart';
+import '../../../core/widgets/app_select.dart';
+import '../../../core/widgets/app_toggle.dart';
+import '../../../core/widgets/field_label.dart';
+import '../../../core/widgets/pressable.dart';
+import '../../../core/widgets/premium_sheet.dart';
+import '../../../core/widgets/segmented_control.dart';
+import '../../../data/models/loan.dart';
+import '../../../data/repositories/i_loan_repository.dart';
+import '../../../data/services/loan_engine.dart';
+import 'debt_widgets.dart';
 
-Future<void> showRecordLoanPaymentSheet(
+// ═══════════════════════════════════════════════════════════════════════════
+// Log payment
+// ═══════════════════════════════════════════════════════════════════════════
+
+Future<void> showLogPaymentSheet(
   BuildContext context,
   String loanId, {
-  bool prepayment = false,
-  double? amount,
+  LoanPaymentKind kind = LoanPaymentKind.emi,
+  LoanPayment? paymentToEdit,
+  int? editIndex,
 }) {
   return showAppSheet<void>(
     context,
-    (_) => _RecordPaymentSheet(
+    (_) => _LogPaymentSheet(
       loanId: loanId,
-      prepayment: prepayment,
-      initialAmount: amount,
+      initialKind: kind,
+      edit: paymentToEdit,
+      editIndex: editIndex,
     ),
   );
 }
 
-class _RecordPaymentSheet extends ConsumerStatefulWidget {
-  const _RecordPaymentSheet({
+class _LogPaymentSheet extends ConsumerStatefulWidget {
+  const _LogPaymentSheet({
     required this.loanId,
-    this.prepayment = false,
-    this.initialAmount,
+    required this.initialKind,
+    this.edit,
+    this.editIndex,
   });
 
   final String loanId;
-  final bool prepayment;
-  final double? initialAmount;
+  final LoanPaymentKind initialKind;
+  final LoanPayment? edit;
+  final int? editIndex;
 
   @override
-  ConsumerState<_RecordPaymentSheet> createState() =>
-      _RecordPaymentSheetState();
+  ConsumerState<_LogPaymentSheet> createState() => _LogPaymentSheetState();
 }
 
-class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
-  late LoanPaymentType _type;
+class _LogPaymentSheetState extends ConsumerState<_LogPaymentSheet> {
+  late LoanPaymentKind _kind;
   late final TextEditingController _amount;
+  late final TextEditingController _customInterest;
   late DateTime _date;
   String? _accountId;
-  int _emisToRecord = 1;
+  int _catchUp = 1;
   bool _splitOpen = false;
-  late final TextEditingController _interest;
+  bool _customSplit = false;
+  bool _saving = false;
+  bool get _isEdit => widget.edit != null;
+
+  Loan? get _loan => ref.read(financeSnapshotProvider).loanById(widget.loanId);
 
   @override
   void initState() {
     super.initState();
     final snapshot = ref.read(financeSnapshotProvider);
     final loan = snapshot.loanById(widget.loanId);
-    _type = widget.prepayment
-        ? LoanPaymentType.prepayment
-        : LoanPaymentType.emi;
+    final edit = widget.edit;
+    _kind = edit?.kind ?? widget.initialKind;
+    _date = edit?.date ?? DateTime.now();
     _amount = TextEditingController(
-      text: (widget.initialAmount ?? loan?.emi ?? 0).round().toString(),
+      text: (edit?.amount ?? loan?.emi ?? 0).round().toString(),
     );
-    _date = DateTime.now();
-    _accountId = snapshot.accounts.isEmpty ? null : snapshot.accounts.first.id;
-    _interest = TextEditingController();
-    _resetSplit();
+    _customInterest = TextEditingController(
+      text: (edit?.interest ?? 0).round().toString(),
+    );
+    _customSplit = edit != null;
+    if (snapshot.accounts.isNotEmpty) {
+      _accountId = snapshot.accounts.first.id;
+    }
   }
 
   @override
   void dispose() {
     _amount.dispose();
-    _interest.dispose();
+    _customInterest.dispose();
     super.dispose();
   }
 
-  void _resetSplit() {
-    final snapshot = ref.read(financeSnapshotProvider);
-    final loan = snapshot.loanById(widget.loanId);
-    final outstanding = loan?.outstanding ?? 0;
-    final rate = loan?.rate ?? 0;
-    final amount = double.tryParse(_amount.text) ?? 0;
-    final interest = _type == LoanPaymentType.emi
-        ? double.parse(
-            (outstanding * rate / 1200).toStringAsFixed(2),
-          ).clamp(0.0, amount)
-        : 0.0;
-    _interest.text = interest.round().toString();
+  double get _entered => double.tryParse(_amount.text) ?? 0;
+
+  double get _customInterestValue => double.tryParse(_customInterest.text) ?? 0;
+
+  LoanPayment? get _editPayment => widget.edit;
+
+  /// The engine split for the current inputs, excluding the edited payment.
+  PaymentSplit _splitFor(Loan loan) {
+    final exclude = _isEdit ? _editPayment?.ledgerTxId : null;
+    return LoanEngine.split(
+      loan: loan,
+      amount: _entered,
+      date: _date,
+      kind: _kind,
+      interestOverride: _customSplit ? _customInterestValue : null,
+      excludeTxId: exclude,
+    );
   }
 
-  List<DateTime> _catchUpDates(Loan loan) =>
-      FinanceCalculator.recentEmiDates(loan, _emisToRecord, now: _date);
+  bool get _catchUpPossible =>
+      !_isEdit &&
+      _kind == LoanPaymentKind.emi &&
+      (_loan != null);
+  List<DateTime> get _catchUpDates {
+    final loan = _loan;
+    if (loan == null || _catchUp <= 1) return const [];
+    return LoanEngine.unpaidEmiDatesBefore(loan, _date, count: _catchUp);
+  }
 
   Future<void> _save() async {
-    final total = double.tryParse(_amount.text) ?? 0;
-    if (total <= 0) {
-      ref.read(toastProvider.notifier).show('Enter an amount');
+    final loan = _loan;
+    if (loan == null || _saving) return;
+    if (_entered <= 0) {
+      _toast('Enter an amount greater than zero');
       return;
     }
-    final snapshot = ref.read(financeSnapshotProvider);
-    final loan = snapshot.loanById(widget.loanId);
-    if (loan == null) return;
-
-    if (_type == LoanPaymentType.emi && _emisToRecord > 1) {
-      // Catch-up: one entry per EMI, each on its real due date, so the
-      // schedule stays truthful.
-      final perEmi = total / _emisToRecord;
-      final dates = _catchUpDates(loan);
-      for (final dueDate in dates) {
-        await ref
-            .read(loanRepositoryProvider)
-            .recordLoanPayment(
-              loanId: widget.loanId,
-              amount: perEmi,
-              type: LoanPaymentType.emi,
-              date: DateTime(dueDate.year, dueDate.month, dueDate.day, 12),
-              accountId: _accountId ?? snapshot.accounts.first.id,
-            );
+    final accountId = _accountId ?? '';
+    if (accountId.isEmpty) {
+      _toast('Add an account first to record where the money came from');
+      return;
+    }
+    _saving = true;
+    final repo = ref.read(loanRepositoryProvider);
+    try {
+      if (_isEdit) {
+        await repo.editLoanPayment(
+          loanId: loan.id,
+          index: widget.editIndex!,
+          amount: _entered,
+          date: _date,
+          kind: _kind,
+          interestOverride: _customSplit ? _customInterestValue : null,
+          accountId: accountId,
+        );
+      } else {
+        await repo.recordLoanPayment(
+          LoanPaymentRequest(
+            loanId: loan.id,
+            amount: _entered,
+            date: _date,
+            kind: _kind,
+            accountId: accountId,
+            interestOverride: _customSplit ? _customInterestValue : null,
+            catchUpCount: _catchUp,
+          ),
+        );
       }
-    } else {
-      final interest = double.tryParse(_interest.text);
-      await ref
-          .read(loanRepositoryProvider)
-          .recordLoanPayment(
-            loanId: widget.loanId,
-            amount: total,
-            type: _type,
-            date: DateTime(_date.year, _date.month, _date.day, 12),
-            accountId: _accountId ?? snapshot.accounts.first.id,
-            interestOverride: interest,
-          );
+    } catch (_) {
+      _saving = false;
+      _toast('Could not save the payment. Try again.');
+      return;
     }
     if (!mounted) return;
     Navigator.of(context).pop();
-    ref
-        .read(toastProvider.notifier)
-        .show(
-          loan.outstanding <= total
-              ? 'Loan fully repaid'
-              : _emisToRecord > 1
-              ? '$_emisToRecord EMIs recorded'
-              : 'Payment recorded',
+    ref.read(toastProvider.notifier).show(
+      _isEdit
+          ? 'Payment updated'
+          : _catchUp > 1
+          ? '$_catchUp EMIs recorded'
+          : 'Payment recorded',
+    );
+  }
+
+  void _toast(String message) {
+    ref.read(toastProvider.notifier).show(message);
+  }
+
+  void _setKind(LoanPaymentKind kind) {
+    setState(() {
+      _kind = kind;
+      _catchUp = 1;
+      final loan = _loan;
+      if (loan != null) {
+        _amount.text = switch (kind) {
+          LoanPaymentKind.emi => loan.emi.round().toString(),
+          LoanPaymentKind.partial => '',
+          LoanPaymentKind.prepayment => '',
+        };
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = ref.watch(financeSnapshotProvider);
+    final loan = snapshot.loanById(widget.loanId);
+    if (loan == null) return const SizedBox.shrink();
+    final state = LoanEngine.state(loan);
+    final split = _splitFor(loan);
+    final catchUpDates = _catchUpDates;
+    final accounts = snapshot.accounts;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PremiumSheetHeader(
+          icon: 'loan',
+          title: _isEdit ? 'Edit payment' : 'Log payment',
+          subtitle: '${loan.name} · ${money(state.currentBalance)} outstanding',
+          accent: loan.type.color,
+        ),
+        const SizedBox(height: 16),
+        if (!_isEdit)
+          SegmentedControl<LoanPaymentKind>(
+            margin: EdgeInsets.zero,
+            options: const [
+              SegmentedOption(LoanPaymentKind.emi, 'EMI'),
+              SegmentedOption(LoanPaymentKind.partial, 'Part payment'),
+              SegmentedOption(LoanPaymentKind.prepayment, 'Prepayment'),
+            ],
+            selected: _kind,
+            onChanged: _setKind,
+          ),
+        if (_isEdit)
+          PremiumNotice(
+            text:
+                'Editing re-splits interest and principal from your history, '
+                'so the balance stays exact.',
+          ),
+        const SizedBox(height: 12),
+        if (_catchUpPossible && state.nextEmi != null && state.nextEmi!.missed > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _CatchUpPicker(
+              missed: state.nextEmi!.missed,
+              value: _catchUp,
+              onChanged: (value) => setState(() {
+                _catchUp = value;
+                _amount.text = (loan.emi * value).round().toString();
+              }),
+            ),
+          ),
+        _BigAmountField(
+          controller: _amount,
+          accent: loan.type.color,
+          onChanged: () => setState(() {}),
+        ),
+        const SizedBox(height: 14),
+        LabeledField(
+          label: _catchUp > 1 ? 'Payment date (catch-up ends on)' : 'Payment date',
+          child: _DateButton(
+            date: _date,
+            onTap: () async {
+              final picked = await _pickDate(context, _date);
+              if (picked != null) setState(() => _date = picked);
+            },
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (accounts.isNotEmpty)
+          LabeledField(
+            label: 'Paid from',
+            child: AppSelect<String>(
+              value: _accountId,
+              options: [
+                for (final account in accounts)
+                  AppSelectOption(account.id, account.name),
+              ],
+              onChanged: (value) {
+                if (value == null) return;
+                _accountId = value;
+                setState(() {});
+              },
+            ),
+          )
+        else
+          const PremiumNotice(
+            text: 'No accounts yet — the payment will still reduce the balance, '
+                'but it won\'t show in the ledger.',
+          ),
+        const SizedBox(height: 16),
+        _SplitPreview(
+          loan: loan,
+          split: split,
+          catchUpDates: catchUpDates,
+          catchUpTotal: _entered,
+          customSplit: _customSplit,
+          customInterest: _customInterest,
+          onToggleCustom: loan.rate > 0
+              ? () => setState(() {
+                  _customSplit = !_customSplit;
+                  if (_customSplit) {
+                    _customInterest.text =
+                        split.interest.round().toString();
+                  }
+                })
+              : null,
+          onCustomChanged: () => setState(() {}),
+          splitOpen: _splitOpen,
+          onSplitToggle: () => setState(() => _splitOpen = !_splitOpen),
+        ),
+        const SizedBox(height: 16),
+        PrimaryButton(
+          label: _isEdit
+              ? 'Save changes'
+              : _catchUp > 1
+              ? 'Record $_catchUp EMIs'
+              : 'Record payment',
+          onTap: _save,
+        ),
+      ],
+    );
+  }
+}
+
+class _CatchUpPicker extends StatelessWidget {
+  const _CatchUpPicker({
+    required this.missed,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final int missed;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.co.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.co.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              SpendIcon('info', size: 14, color: c.co),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$missed EMI${missed == 1 ? '' : 's'} overdue — catching up?',
+                  style: AppTypography.sans(
+                    size: 12,
+                    color: c.tx,
+                    weight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              AppPill(
+                label: 'Just 1',
+                active: value == 1,
+                onTap: () => onChanged(1),
+              ),
+              for (var n = 2; n <= missed.clamp(1, 6); n++)
+                AppPill(
+                  label: '$n EMIs',
+                  active: value == n,
+                  onTap: () => onChanged(n),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BigAmountField extends StatefulWidget {
+  const _BigAmountField({
+    required this.controller,
+    required this.onChanged,
+    required this.accent,
+  });
+
+  final TextEditingController controller;
+  final VoidCallback onChanged;
+  final Color accent;
+
+  @override
+  State<_BigAmountField> createState() => _BigAmountFieldState();
+}
+
+class _BigAmountFieldState extends State<_BigAmountField> {
+  final _focus = FocusNode();
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (_focused != _focus.hasFocus) {
+        setState(() => _focused = _focus.hasFocus);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+      decoration: BoxDecoration(
+        color: c.c2,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: _focused ? widget.accent.withValues(alpha: 0.55) : c.ln,
+          width: _focused ? 1.3 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Eyebrow('Amount'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 6, top: 4),
+                child: Text(
+                  '₹',
+                  style: AppTypography.serif(size: 34, color: c.mu),
+                ),
+              ),
+              Expanded(
+                child: TextField(
+                  controller: widget.controller,
+                  focusNode: _focus,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (_) => widget.onChanged(),
+                  style: AppTypography.serif(
+                    size: 40,
+                    color: c.tx,
+                    letterSpacing: -1,
+                    height: 1.05,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                    border: InputBorder.none,
+                    hintText: '0',
+                    hintStyle: AppTypography.serif(size: 40, color: c.mu),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SplitPreview extends StatelessWidget {
+  const _SplitPreview({
+    required this.loan,
+    required this.split,
+    required this.catchUpDates,
+    required this.catchUpTotal,
+    required this.customSplit,
+    required this.customInterest,
+    required this.onToggleCustom,
+    required this.onCustomChanged,
+    required this.splitOpen,
+    required this.onSplitToggle,
+  });
+
+  final Loan loan;
+  final PaymentSplit split;
+  final List<DateTime> catchUpDates;
+  final double catchUpTotal;
+  final bool customSplit;
+  final TextEditingController customInterest;
+  final VoidCallback? onToggleCustom;
+  final VoidCallback onCustomChanged;
+  final bool splitOpen;
+  final VoidCallback onSplitToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    final interestFree = LoanEngine.isInterestFree(loan);
+    final catchUp = catchUpDates.length > 1;
+    final after = split.balanceBefore - split.principal;
+    final clamped = _isCapped(
+      split.interest,
+      split.principal,
+      catchUp ? catchUpTotal : split.interest + split.principal,
+    );
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: c.c1,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: c.ln),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Eyebrow(catchUp ? 'Result after catch-up' : 'This payment')),
+              if (interestFree)
+                Text(
+                  'Interest-free',
+                  style: AppTypography.sans(size: 11, color: c.mu),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _SplitCell(
+                  label: 'Interest',
+                  value: interestFree ? '—' : rupee(split.interest),
+                  color: c.co,
+                ),
+              ),
+              Container(width: 1, height: 30, color: c.ln),
+              Expanded(
+                child: _SplitCell(
+                  label: 'Principal',
+                  value: rupee(
+                    catchUp ? catchUpTotal - split.interest : split.principal,
+                  ),
+                  color: c.ac,
+                ),
+              ),
+              Container(width: 1, height: 30, color: c.ln),
+              Expanded(
+                child: _SplitCell(
+                  label: catchUp ? 'Balance' : 'Balance after',
+                  value: money(after),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SplitBar(
+            leadingShare: split.interest + split.principal <= 0
+                ? 0
+                : split.interest / (split.interest + split.principal),
+            leadingColor: c.co,
+            trailingColor: c.ac,
+            height: 6,
+          ),
+          if (catchUp) ...[
+            const SizedBox(height: 10),
+            Text(
+              '${catchUpDates.length} EMIs, one per due date: '
+              '${catchUpDates.map((d) => dayMonth(d)).join(' · ')}. '
+              'Each is split against the balance at that date.',
+              style: AppTypography.sans(size: 11, color: c.mu, height: 1.4),
+            ),
+          ],
+          if (interestFree) ...[
+            const SizedBox(height: 10),
+            Text(
+              'This loan has a 0% rate — the full payment reduces principal.',
+              style: AppTypography.sans(size: 11, color: c.mu, height: 1.4),
+            ),
+          ],
+          if (clamped) ...[
+            const SizedBox(height: 8),
+            Text(
+              'The amount is more than what is owed — it is capped at the '
+              'balance (₹${formatNumber(split.balanceBefore)}).',
+              style: AppTypography.sans(size: 11, color: c.co, height: 1.4),
+            ),
+          ],
+          if (onToggleCustom != null) ...[
+            const SizedBox(height: 10),
+            Divider(height: 1, color: c.ln),
+            Pressable(
+              onTap: onToggleCustom,
+              haptic: false,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Row(
+                  children: [
+                    SpendIcon(
+                      splitOpen ? 'chevronDown' : 'chevronRight',
+                      size: 13,
+                      color: c.mu,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'The bank split it differently?',
+                        style: AppTypography.sans(size: 12, color: c.mu),
+                      ),
+                    ),
+                    if (customSplit)
+                      Text(
+                        rupee(customInterestValue(customInterest)),
+                        style: AppTypography.sans(
+                          size: 12,
+                          color: c.tx,
+                          weight: FontWeight.w500,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (splitOpen)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Interest portion on the bank statement',
+                        style: AppTypography.sans(size: 11, color: c.mu),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 120,
+                      child: PremiumField(
+                        controller: customInterest,
+                        hint: 'Interest',
+                        number: true,
+                        onChanged: (_) => onCustomChanged(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+double customInterestValue(TextEditingController controller) =>
+    double.tryParse(controller.text) ?? 0;
+
+/// True when the engine had to cap the payment below what was entered.
+bool _isCapped(double interest, double principal, double entered) =>
+    interest + principal < entered - 0.5;
+
+class _SplitCell extends StatelessWidget {
+  const _SplitCell({required this.label, required this.value, this.color});
+
+  final String label;
+  final String value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: AppTypography.sans(size: 11, color: c.mu)),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.sans(
+              size: 15,
+              color: color ?? c.tx,
+              weight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Add / edit loan
+// ═══════════════════════════════════════════════════════════════════════════
+
+Future<void> showLoanFormSheet(BuildContext context, {Loan? loan}) {
+  return showAppSheet<void>(context, (_) => _LoanFormSheet(loan: loan));
+}
+
+enum _EmiSource { tenure, tenureFromEmi, custom }
+
+class _LoanFormSheet extends ConsumerStatefulWidget {
+  const _LoanFormSheet({this.loan});
+
+  final Loan? loan;
+
+  @override
+  ConsumerState<_LoanFormSheet> createState() => _LoanFormSheetState();
+}
+
+class _LoanFormSheetState extends ConsumerState<_LoanFormSheet> {
+  final _name = TextEditingController();
+  final _lender = TextEditingController();
+  final _original = TextEditingController();
+  final _rate = TextEditingController(text: '9');
+  final _emi = TextEditingController();
+  final _years = TextEditingController();
+  final _months = TextEditingController();
+  final _balance = TextEditingController();
+  LoanType _type = LoanType.personal;
+  _EmiSource _source = _EmiSource.tenure;
+  DateTime _start = DateTime.now();
+  DateTime _firstEmi = DateTime(DateTime.now().year, DateTime.now().month + 1, 5);
+  DateTime _balanceDate = DateTime.now();
+  String? _accountId;
+  bool _interestFree = false;
+  bool _balanceTouched = false;
+  DateTime? _nextDueOverride;
+  bool _saving = false;
+
+  Loan? get _editing => widget.loan;
+  bool get _isEdit => _editing != null;
+
+  double get _originalValue => double.tryParse(_original.text) ?? 0;
+  double get _rateValue => _interestFree ? 0 : (double.tryParse(_rate.text) ?? 0);
+  int get _monthsValue =>
+      (int.tryParse(_years.text) ?? 0) * 12 + (int.tryParse(_months.text) ?? 0);
+  double get _emiValue => double.tryParse(_emi.text) ?? 0;
+  double get _balanceValue => double.tryParse(_balance.text) ?? 0;
+
+  /// The EMI the app would quote for the entered terms.
+  double get _computedEmi => LoanEngine.roundedEmi(
+    _originalValue,
+    _rateValue,
+    _monthsValue,
+  );
+
+  /// The tenure implied by the entered EMI.
+  int get _derivedMonths => LoanEngine.tenureFor(
+    _originalValue,
+    _rateValue,
+    _emiValue,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    final loan = _editing;
+    if (loan != null) {
+      _name.text = loan.name;
+      _lender.text = loan.lender;
+      _original.text = loan.original.round().toString();
+      _rate.text = loan.rate.toString();
+      _interestFree = LoanEngine.isInterestFree(loan);
+      _emi.text = loan.emi.round().toString();
+      _balance.text = loan.outstanding.round().toString();
+      _balanceTouched = true;
+      _type = loan.type;
+      _start = loan.startDate;
+      _firstEmi = loan.firstEmiDate ??
+          LoanEngine.emiDateFor(loan, 0);
+      _balanceDate = loan.balanceDate ?? DateTime.now();
+      _nextDueOverride = loan.nextDueOverride;
+      final tenure = loan.tenureMonths ?? 0;
+      _years.text = (tenure ~/ 12).toString();
+      _months.text = (tenure % 12).toString();
+      _source = loan.customEmi ? _EmiSource.custom : _EmiSource.tenure;
+      if (tenure == 0) _source = _EmiSource.tenureFromEmi;
+    } else {
+      _years.text = '5';
+      _months.text = '0';
+      final snapshot = ref.read(financeSnapshotProvider);
+      if (snapshot.accounts.isNotEmpty) _accountId = snapshot.accounts.first.id;
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final controller in [
+      _name,
+      _lender,
+      _original,
+      _rate,
+      _emi,
+      _years,
+      _months,
+      _balance,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _syncEmi({bool force = false}) {
+    if (_source == _EmiSource.custom && !force) return;
+    if (_source == _EmiSource.tenureFromEmi) return;
+    final months = _monthsValue;
+    if (_originalValue <= 0 || months <= 0) return;
+    final emi = _computedEmi;
+    if (emi > 0) _emi.text = emi.round().toString();
+  }
+
+  void _resetToComputed() {
+    setState(() {
+      _source = _EmiSource.tenure;
+      _syncEmi(force: true);
+    });
+  }
+
+  /// A live preview loan with the current inputs, used for every projection.
+  Loan? get _preview {
+    if (_originalValue <= 0) return null;
+    final months = _source == _EmiSource.tenureFromEmi ? _derivedMonths : _monthsValue;
+    final emi = _source == _EmiSource.tenureFromEmi ? _emiValue : _computedEmi;
+    if (emi <= 0) return null;
+    return Loan(
+      id: 'preview',
+      name: _name.text.isEmpty ? 'Loan' : _name.text,
+      lender: _lender.text,
+      type: _type,
+      outstanding: _originalValue,
+      original: _originalValue,
+      rate: _rateValue,
+      emi: emi,
+      emiDay: _firstEmi.day,
+      tenureMonths: months > 0 ? months : null,
+      startDate: _start,
+      firstEmiDate: _firstEmi,
+    );
+  }
+
+  bool get _valid =>
+      _name.text.trim().isNotEmpty &&
+      _originalValue > 0 &&
+      (_rateValue >= 0) &&
+      (_source == _EmiSource.tenureFromEmi ? _emiValue > 0 : _computedEmi > 0) &&
+      (_source != _EmiSource.tenure || _monthsValue > 0);
+
+  Future<void> _save() async {
+    if (!_valid || _saving) {
+      ref.read(toastProvider.notifier).show(
+        'Fill in the name, amount and EMI or tenure',
+      );
+      return;
+    }
+    _saving = true;
+    final repo = ref.read(loanRepositoryProvider);
+    final preview = _preview!;
+    final balance = _balanceValue > 0 ? _balanceValue : _originalValue;
+    try {
+      if (_isEdit) {
+        final existing = _editing!;
+        var updated = existing.copyWith(
+          name: _name.text.trim(),
+          lender: _lender.text.trim(),
+          type: _type,
+          original: _originalValue,
+          rate: _rateValue,
+          emi: preview.emi,
+          emiDay: _firstEmi.day,
+          customEmi: _source == _EmiSource.custom,
+          tenureMonths: preview.tenureMonths,
+          startDate: _start,
+          firstEmiDate: _firstEmi,
+          nextDueOverride: _nextDueOverride,
+          clearNextDueOverride: _nextDueOverride == null,
         );
+        // Only move the anchor when the user actually changed the balance.
+        final anchorChanged = _balanceTouched &&
+            balance.round() != existing.outstanding.round();
+        if (anchorChanged) {
+          updated = LoanEngine.reconcile(
+            updated,
+            balance: balance,
+            date: _balanceDate,
+          );
+        }
+        await repo.updateLoan(updated);
+      } else {
+        var loan = preview.copyWith(
+          name: _name.text.trim(),
+          lender: _lender.text.trim(),
+          type: _type,
+          original: _originalValue,
+          customEmi: _source == _EmiSource.custom,
+        );
+        loan = LoanEngine.anchored(loan, balance: balance, date: _balanceDate);
+        await repo.addLoan(loan);
+      }
+    } catch (error) {
+      _saving = false;
+      ref
+          .read(toastProvider.notifier)
+          .show(
+            _isEdit
+                ? 'Could not update the loan: ${_shortError(error)}'
+                : 'Could not add the loan: ${_shortError(error)}',
+          );
+      return;
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    ref.read(toastProvider.notifier).show(
+      _isEdit ? 'Loan updated' : 'Loan added — it\'s ready to track',
+    );
+  }
+
+  /// A compact, readable error for the toast (first line, trimmed).
+  String _shortError(Object error) {
+    final text = error.toString().replaceFirst('Exception: ', '');
+    final line = text.split('\n').first.trim();
+    return line.length > 90 ? '${line.substring(0, 90)}…' : line;
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
     final snapshot = ref.watch(financeSnapshotProvider);
-    final loan = snapshot.loanById(widget.loanId);
-    if (loan == null) return const SizedBox.shrink();
-
-    final catchUp = _type == LoanPaymentType.emi && _emisToRecord > 1;
-    final dates = catchUp ? _catchUpDates(loan) : <DateTime>[_date];
-    final amount = double.tryParse(_amount.text) ?? 0;
-    final interest = double.tryParse(_interest.text) ?? 0;
-    final principal = (amount - interest).clamp(0.0, double.infinity);
+    final preview = _preview;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SheetTitle('Record payment'),
-        Text(loan.name, style: AppTypography.sans(size: 12, color: c.mu)),
-        const SizedBox(height: 8),
+        PremiumSheetHeader(
+          icon: 'loan',
+          title: _isEdit ? 'Edit loan' : 'Add a loan',
+          subtitle: _isEdit
+              ? 'Update the terms. Your payment log stays untouched.'
+              : 'Tell us what you\'re paying — we\'ll do the maths.',
+          accent: _type.color,
+        ),
+        const SizedBox(height: 16),
+        PremiumLabel('Loan type'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final type in LoanType.values)
+              AppPill(
+                label: type.label.replaceAll(' loan', ''),
+                active: _type == type,
+                color: type.color,
+                onTap: () => setState(() => _type = type),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
         LabeledField(
-          label: 'Payment type',
-          child: SegmentedControl<LoanPaymentType>(
-            margin: EdgeInsets.zero,
-            options: const [
-              SegmentedOption(LoanPaymentType.emi, 'EMI'),
-              SegmentedOption(LoanPaymentType.prepayment, 'Prepayment'),
-            ],
-            selected: _type,
-            onChanged: (value) {
+          label: 'Name',
+          required: true,
+          child: PremiumField(
+            controller: _name,
+            hint: 'e.g. Home loan',
+            icon: 'loan',
+          ),
+        ),
+        const SizedBox(height: 12),
+        LabeledField(
+          label: 'Lender',
+          child: PremiumField(
+            controller: _lender,
+            hint: 'e.g. HDFC Bank',
+            capitalization: TextCapitalization.words,
+          ),
+        ),
+        const SizedBox(height: 12),
+        LabeledField(
+          label: 'Original loan amount',
+          required: true,
+          child: PremiumField(
+            controller: _original,
+            hint: '₹ amount sanctioned',
+            number: true,
+            prefix: '₹ ',
+            onChanged: (_) {
               setState(() {
-                _type = value;
-                _emisToRecord = 1;
-                _amount.text =
-                    (value == LoanPaymentType.emi ? loan.emi : loan.outstanding)
-                        .round()
-                        .toString();
-                _resetSplit();
+                _syncEmi();
+                if (!_balanceTouched) {
+                  _balance.text = _original.text;
+                }
               });
             },
           ),
         ),
-        const SizedBox(height: 10),
-        if (_type == LoanPaymentType.emi)
+        const SizedBox(height: 12),
+        if (!_interestFree) ...[
           LabeledField(
-            label: 'EMIs to record (catch up missed ones)',
-            child: Row(
-              children: [
-                _StepperButton(
-                  icon: '−',
-                  onTap: _emisToRecord > 1
-                      ? () => setState(() {
-                          _emisToRecord--;
-                          _amount.text = (loan.emi * _emisToRecord)
-                              .round()
-                              .toString();
-                          _resetSplit();
-                        })
-                      : null,
-                ),
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      '$_emisToRecord EMI${_emisToRecord == 1 ? '' : 's'}',
-                      style: AppTypography.sans(size: 14, color: c.tx),
-                    ),
-                  ),
-                ),
-                _StepperButton(
-                  icon: '+',
-                  onTap: _emisToRecord < 12
-                      ? () => setState(() {
-                          _emisToRecord++;
-                          _amount.text = (loan.emi * _emisToRecord)
-                              .round()
-                              .toString();
-                          _resetSplit();
-                        })
-                      : null,
-                ),
-              ],
+            label: 'Interest rate (p.a.)',
+            child: PremiumField(
+              controller: _rate,
+              hint: 'e.g. 9.5',
+              number: true,
+              suffix: '%',
+              onChanged: (_) => setState(_syncEmi),
             ),
           ),
+          const SizedBox(height: 12),
+        ],
         LabeledField(
-          label: catchUp ? 'Total amount' : 'Amount',
-          child: _LoanField(
-            controller: _amount,
-            hint: 'Amount',
-            number: true,
-            onChanged: () => setState(_resetSplit),
+          label: 'How do you know the EMI?',
+          child: SegmentedControl<_EmiSource>(
+            margin: EdgeInsets.zero,
+            options: const [
+              SegmentedOption(_EmiSource.tenure, 'By tenure'),
+              SegmentedOption(_EmiSource.tenureFromEmi, 'By EMI'),
+              SegmentedOption(_EmiSource.custom, 'Custom'),
+            ],
+            selected: _source,
+            onChanged: (value) => setState(() {
+              _source = value;
+              if (value == _EmiSource.tenureFromEmi &&
+                  _emiValue <= 0) {
+                _emi.text = _computedEmi.round().toString();
+              }
+              _syncEmi();
+            }),
           ),
         ),
-        if (!catchUp)
-          LabeledField(
-            label: 'Payment date',
-            child: GestureDetector(
-              onTap: () async {
-                final picked = await _pickDate(context, _date);
-                if (picked != null) setState(() => _date = picked);
-              },
-              child: Container(
-                height: 48,
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 13),
-                decoration: BoxDecoration(
-                  color: c.c2,
-                  borderRadius: BorderRadius.circular(14),
+        if (_source == _EmiSource.tenure) ...[
+          Row(
+            children: [
+              Expanded(
+                child: LabeledField(
+                  label: 'Tenure · years',
+                  child: PremiumField(
+                    controller: _years,
+                    hint: '0',
+                    number: true,
+                    onChanged: (_) => setState(_syncEmi),
+                  ),
                 ),
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  isoDate(_date),
-                  style: AppTypography.sans(size: 13, color: c.tx),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: LabeledField(
+                  label: 'months',
+                  child: PremiumField(
+                    controller: _months,
+                    hint: '0',
+                    number: true,
+                    onChanged: (_) => setState(_syncEmi),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LabeledField(
+            label: 'Monthly EMI',
+            child: _ReadOnlyValue(
+              value: '₹${formatNumber(_computedEmi)}',
+              caption: _computedEmi > 0
+                  ? 'Computed from amount, rate and tenure'
+                  : 'Enter the amount and tenure',
+            ),
+          ),
+        ] else if (_source == _EmiSource.tenureFromEmi) ...[
+          LabeledField(
+            label: 'Monthly EMI',
+            child: PremiumField(
+              controller: _emi,
+              hint: 'EMI you pay',
+              number: true,
+              prefix: '₹ ',
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          const SizedBox(height: 12),
+          LabeledField(
+            label: 'Tenure',
+            child: _ReadOnlyValue(
+              value: _derivedMonths > 0
+                  ? '${monthsLabel(_derivedMonths)} · ${_derivedMonths} EMIs'
+                  : 'EMI too low to clear the loan',
+            ),
+          ),
+        ] else ...[
+          LabeledField(
+            label: 'Monthly EMI',
+            child: PremiumField(
+              controller: _emi,
+              hint: 'EMI you pay',
+              number: true,
+              prefix: '₹ ',
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: LabeledField(
+                  label: 'Tenure · years (optional)',
+                  child: PremiumField(
+                    controller: _years,
+                    hint: '0',
+                    number: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: LabeledField(
+                  label: 'months',
+                  child: PremiumField(
+                    controller: _months,
+                    hint: '0',
+                    number: true,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          AppPill(
+            label: 'Reset to computed EMI',
+            color: c.mu,
+            onTap: _resetToComputed,
+          ),
+        ],
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: LabeledField(
+                label: 'Loan started',
+                child: _DateButton(
+                  date: _start,
+                  onTap: () async {
+                    final picked = await _pickDate(context, _start);
+                    if (picked != null) setState(() => _start = picked);
+                  },
                 ),
               ),
             ),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              'Recorded on their due dates: ${dates.map(isoDate).join(' · ')}',
-              style: AppTypography.sans(size: 12, color: c.mu),
+            const SizedBox(width: 10),
+            Expanded(
+              child: LabeledField(
+                label: 'First EMI',
+                child: _DateButton(
+                  date: _firstEmi,
+                  onTap: () async {
+                    final picked = await _pickDate(context, _firstEmi);
+                    if (picked != null) setState(() => _firstEmi = picked);
+                  },
+                ),
+              ),
             ),
-          ),
-        LabeledField(
-          label: 'Paid from',
-          child: AppSelect<String>(
-            value: _accountId,
-            options: [
-              for (final account in snapshot.accounts)
-                AppSelectOption(account.id, account.name),
-            ],
-            onChanged: (value) => setState(() => _accountId = value),
-          ),
+          ],
         ),
-        Pressable(
-          onTap: () => setState(() => _splitOpen = !_splitOpen),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: [
-                SpendIcon(
-                  _splitOpen ? 'chevronDown' : 'chevronRight',
-                  size: 14,
-                  color: c.mu,
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: LabeledField(
+                label: _isEdit ? 'Balance now' : 'Current balance',
+                child: PremiumField(
+                  controller: _balance,
+                  hint: 'Amount outstanding',
+                  number: true,
+                  prefix: '₹ ',
+                  onChanged: (_) {
+                    _balanceTouched = true;
+                    setState(() {});
+                  },
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  'Split (interest vs principal)',
-                  style: AppTypography.sans(size: 12, color: c.mu),
-                ),
-                const Spacer(),
-                Text(
-                  '${rupee(interest)} + ${rupee(principal)}',
-                  style: AppTypography.sans(size: 12, color: c.tx),
-                ),
-              ],
+              ),
             ),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: LabeledField(
+                label: 'As of',
+                child: _DateButton(
+                  date: _balanceDate,
+                  onTap: () async {
+                    final picked = await _pickDate(context, _balanceDate);
+                    if (picked != null) {
+                      setState(() {
+                        _balanceDate = picked;
+                        _balanceTouched = true;
+                      });
+                    }
+                  },
+                ),
+              ),
+            ),
+          ],
         ),
-        if (_splitOpen && !catchUp)
-          LabeledField(
-            label: 'Interest portion (principal = amount − interest)',
-            child: _LoanField(
-              controller: _interest,
-              hint: 'Interest',
-              number: true,
-              onChanged: () => setState(() {}),
-            ),
-          )
-        else if (_splitOpen)
-          Text(
-            'Catch-up EMIs are split automatically as the balance declines.',
-            style: AppTypography.sans(size: 12, color: c.mu),
-          ),
+        const SizedBox(height: 6),
         Text(
-          'Interest is split out automatically and the balance updates.',
-          style: AppTypography.sans(size: 12, color: c.mu),
+          _isEdit
+              ? 'Only change this if your lender shows a different balance.'
+              : 'Leave it at the full amount for a new loan, or enter what you '
+                  'actually owe today if you\'re already paying it.',
+          style: AppTypography.sans(size: 11, color: c.mu, height: 1.4),
         ),
-        PrimaryButton(label: 'Save payment', onTap: _save),
+        if (snapshot.accounts.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          LabeledField(
+            label: 'Pay EMIs from',
+            child: AppSelect<String>(
+              value: _accountId,
+              options: [
+                for (final account in snapshot.accounts)
+                  AppSelectOption(account.id, account.name),
+              ],
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() => _accountId = value);
+              },
+            ),
+          ),
+        ],
+        if (_isEdit) ...[
+          const SizedBox(height: 14),
+          _NextDueOverride(
+            value: _nextDueOverride,
+            onChanged: (value) => setState(() => _nextDueOverride = value),
+            onPick: () async {
+              final picked = await _pickDate(
+                context,
+                _nextDueOverride ?? DateTime.now(),
+              );
+              if (picked != null) setState(() => _nextDueOverride = picked);
+            },
+          ),
+        ],
+        const SizedBox(height: 16),
+        if (preview != null) _PreviewCard(loan: preview),
+        const SizedBox(height: 16),
+        PrimaryButton(
+          label: _isEdit ? 'Save changes' : 'Add loan',
+          onTap: _save,
+        ),
       ],
+    );
+  }
+}
+
+/// The live projection shown at the bottom of the add/edit sheet.
+class _PreviewCard extends StatelessWidget {
+  const _PreviewCard({required this.loan});
+
+  final Loan loan;
+
+  @override
+  Widget build(BuildContext context) {
+    final schedule = LoanEngine.project(
+      balance: loan.outstanding > 0 ? loan.outstanding : loan.original,
+      annualRate: loan.rate,
+      emi: loan.emi,
+      emiDay: loan.firstEmiDate?.day ?? loan.emiDay,
+      from: loan.startDate,
+    );
+    final c = context.spend;
+    final firstInterest = schedule.entries.isEmpty
+        ? 0.0
+        : schedule.entries.first.interest;
+    final total = loan.outstanding + schedule.totalInterest;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [loan.type.color.withValues(alpha: 0.12), c.c1],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: loan.type.color.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Eyebrow('What this looks like', color: loan.type.color),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _PreviewMetric(
+                  label: 'Monthly EMI',
+                  value: rupee(loan.emi),
+                ),
+              ),
+              Expanded(
+                child: _PreviewMetric(
+                  label: schedule.stalled ? 'Payoff' : 'Loan ends',
+                  value: schedule.stalled
+                      ? 'Never at this EMI'
+                      : monthLabel(schedule.endDate ?? loan.startDate),
+                  danger: schedule.stalled,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _PreviewMetric(
+                  label: 'Total interest',
+                  value: rupee(schedule.totalInterest),
+                ),
+              ),
+              Expanded(
+                child: _PreviewMetric(
+                  label: 'Total to pay',
+                  value: money(total),
+                ),
+              ),
+            ],
+          ),
+          if (firstInterest > 0) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Of each EMI, ₹${formatNumber(firstInterest)} is interest in the '
+              'first month — it shrinks as the balance falls.',
+              style: AppTypography.sans(size: 11, color: c.mu, height: 1.4),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PreviewMetric extends StatelessWidget {
+  const _PreviewMetric({
+    required this.label,
+    required this.value,
+    this.danger = false,
+  });
+
+  final String label;
+  final String value;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: AppTypography.sans(size: 11, color: c.mu)),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppTypography.sans(
+            size: 15,
+            color: danger ? c.co : c.tx,
+            weight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _NextDueOverride extends StatelessWidget {
+  const _NextDueOverride({
+    required this.value,
+    required this.onChanged,
+    required this.onPick,
+  });
+
+  final DateTime? value;
+  final ValueChanged<DateTime?> onChanged;
+  final VoidCallback onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.c2,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.ln),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Next EMI date',
+                      style: AppTypography.sans(size: 13, color: c.tx),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      value == null
+                          ? 'Inferred from your payments'
+                          : 'Overridden to ${fullDate(value!)}',
+                      style: AppTypography.sans(size: 11, color: c.mu),
+                    ),
+                  ],
+                ),
+              ),
+              AppToggle(
+                value: value != null,
+                onChanged: (on) => onChanged(
+                  on ? (value ?? DateTime.now().add(const Duration(days: 30))) : null,
+                ),
+              ),
+            ],
+          ),
+          if (value != null) ...[
+            const SizedBox(height: 10),
+            Pressable(
+              onTap: onPick,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: c.c1,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: c.ln),
+                ),
+                child: Row(
+                  children: [
+                    SpendIcon('calendar', size: 14, color: c.mu),
+                    const SizedBox(width: 8),
+                    Text(
+                      fullDate(value!),
+                      style: AppTypography.sans(size: 13, color: c.tx),
+                    ),
+                    const Spacer(),
+                    SpendIcon('chevronRight', size: 13, color: c.mu),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Use this after a moratorium or a payment holiday: the app will '
+              'not flag any EMI as missed until then.',
+              style: AppTypography.sans(size: 11, color: c.mu, height: 1.4),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ReadOnlyValue extends StatelessWidget {
+  const _ReadOnlyValue({required this.value, this.caption});
+
+  final String value;
+  final String? caption;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: c.c2,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.ln),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              value,
+              style: AppTypography.serif(size: 22, color: c.tx),
+            ),
+          ),
+          if (caption != null)
+            Flexible(
+              child: Text(
+                caption!,
+                textAlign: TextAlign.right,
+                style: AppTypography.sans(size: 10, color: c.mu),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Reconcile
+// ═══════════════════════════════════════════════════════════════════════════
+
+Future<void> showReconcileSheet(BuildContext context, String loanId) {
+  return showAppSheet<void>(context, (_) => _ReconcileSheet(loanId: loanId));
+}
+
+class _ReconcileSheet extends ConsumerStatefulWidget {
+  const _ReconcileSheet({required this.loanId});
+
+  final String loanId;
+
+  @override
+  ConsumerState<_ReconcileSheet> createState() => _ReconcileSheetState();
+}
+
+class _ReconcileSheetState extends ConsumerState<_ReconcileSheet> {
+  late final TextEditingController _balance;
+  DateTime _date = DateTime.now();
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final loan = ref.read(financeSnapshotProvider).loanById(widget.loanId);
+    _balance = TextEditingController(
+      text: (loan?.outstanding ?? 0).round().toString(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _balance.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final value = double.tryParse(_balance.text) ?? -1;
+    if (value < 0 || _saving) {
+      ref.read(toastProvider.notifier).show('Enter the bank\'s balance');
+      return;
+    }
+    _saving = true;
+    try {
+      await ref.read(loanRepositoryProvider).reconcileLoan(
+        loanId: widget.loanId,
+        balance: value,
+        date: _date,
+      );
+    } catch (_) {
+      _saving = false;
+      ref.read(toastProvider.notifier).show('Could not update the balance');
+      return;
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    ref.read(toastProvider.notifier).show('Balance reconciled');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    final loan = ref.watch(financeSnapshotProvider).loanById(widget.loanId);
+    if (loan == null) return const SizedBox.shrink();
+    final state = LoanEngine.state(loan);
+    final entered = double.tryParse(_balance.text) ?? 0;
+    final diff = entered - state.currentBalance;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const PremiumSheetHeader(
+          icon: 'refresh',
+          title: 'Reconcile balance',
+          subtitle: 'Match the app to what your lender says.',
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: c.c2,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: c.ln),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Eyebrow('App balance now'),
+                    const SizedBox(height: 2),
+                    Text(
+                      rupee(state.currentBalance),
+                      style: AppTypography.serif(size: 24, color: c.tx),
+                    ),
+                  ],
+                ),
+              ),
+              Container(width: 1, height: 36, color: c.ln),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Eyebrow('Difference'),
+                    const SizedBox(height: 2),
+                    Text(
+                      entered == state.currentBalance
+                          ? 'None'
+                          : '${diff < 0 ? '−' : '+'}${rupee(diff.abs())}',
+                      style: AppTypography.serif(
+                        size: 24,
+                        color: diff.abs() < 1 ? c.tx : c.co,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        LabeledField(
+          label: 'Bank says the balance is',
+          child: PremiumField(
+            controller: _balance,
+            hint: 'Amount',
+            number: true,
+            prefix: '₹ ',
+            large: true,
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        const SizedBox(height: 12),
+        LabeledField(
+          label: 'As of',
+          child: _DateButton(
+            date: _date,
+            onTap: () async {
+              final picked = await _pickDate(context, _date);
+              if (picked != null) setState(() => _date = picked);
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        PremiumNotice(
+          text: 'This becomes the new anchor. Your payments from this date '
+              'on still apply, so every balance after it is the bank\'s own '
+              'number plus your logged payments.',
+        ),
+        const SizedBox(height: 12),
+        PrimaryButton(label: 'Reconcile', onTap: _save),
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Shared controls
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _DateButton extends StatelessWidget {
+  const _DateButton({required this.date, required this.onTap});
+
+  final DateTime date;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: c.c2,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: c.ln),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                fullDate(date),
+                style: AppTypography.sans(size: 14, color: c.tx),
+              ),
+            ),
+            SpendIcon('calendar', size: 15, color: c.mu),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -343,8 +1714,8 @@ Future<DateTime?> _pickDate(BuildContext context, DateTime initial) async {
   return showDatePicker(
     context: context,
     initialDate: initial,
-    firstDate: DateTime(2000),
-    lastDate: DateTime.now().add(const Duration(days: 365)),
+    firstDate: DateTime(1990),
+    lastDate: DateTime.now().add(const Duration(days: 365 * 40)),
     builder: (context, child) => Theme(
       data: Theme.of(context).copyWith(
         colorScheme: Theme.of(context).colorScheme.copyWith(
@@ -358,1067 +1729,158 @@ Future<DateTime?> _pickDate(BuildContext context, DateTime initial) async {
   );
 }
 
-class _StepperButton extends StatelessWidget {
-  const _StepperButton({required this.icon, this.onTap});
+// ═══════════════════════════════════════════════════════════════════════════
+// Payment detail (tap a payment)
+// ═══════════════════════════════════════════════════════════════════════════
 
-  final String icon;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return Pressable(
-      onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: c.c2,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          icon,
-          style: AppTypography.sans(size: 18, color: onTap == null ? c.mu : c.tx),
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------- add loan ---
-
-Future<void> showAddLoanSheet(BuildContext context) {
-  return showAppSheet<void>(context, (_) => const _AddLoanSheet());
-}
-
-enum _AddMode { trackExisting, newLoan }
-
-class _AddLoanSheet extends ConsumerStatefulWidget {
-  const _AddLoanSheet();
-
-  @override
-  ConsumerState<_AddLoanSheet> createState() => _AddLoanSheetState();
-}
-
-class _AddLoanSheetState extends ConsumerState<_AddLoanSheet> {
-  final _name = TextEditingController();
-  final _lender = TextEditingController();
-  final _outstanding = TextEditingController();
-  final _existingEmi = TextEditingController();
-  final _existingRate = TextEditingController();
-  final _existingEmiDay = TextEditingController(text: '5');
-  final _origPrincipal = TextEditingController();
-  final _emisPaid = TextEditingController();
-  final _principal = TextEditingController();
-  final _rate = TextEditingController(text: '9');
-  final _years = TextEditingController(text: '5');
-  final _months = TextEditingController(text: '0');
-  final _emiDay = TextEditingController(text: '5');
-  final _customEmi = TextEditingController();
-  _AddMode _mode = _AddMode.trackExisting;
-  LoanType _type = LoanType.personal;
-  DateTime _existingStart = DateTime.now();
-  DateTime _newStart = DateTime.now();
-  bool _useCustomEmi = false;
-  bool _outstandingTouched = false;
-
-  @override
-  void initState() {
-    super.initState();
-    // Default the type by what the user is most likely adding: existing loans
-    // are usually mid-tenure bank loans; new loans default to home.
-    _type = _mode == _AddMode.newLoan ? LoanType.home : LoanType.personal;
-  }
-
-  @override
-  void dispose() {
-    for (final controller in [
-      _name,
-      _lender,
-      _outstanding,
-      _existingEmi,
-      _existingRate,
-      _existingEmiDay,
-      _origPrincipal,
-      _emisPaid,
-      _principal,
-      _rate,
-      _years,
-      _months,
-      _emiDay,
-      _customEmi,
-    ]) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  double get _outstandingValue => double.tryParse(_outstanding.text) ?? 0;
-  double get _existingEmiValue => double.tryParse(_existingEmi.text) ?? 0;
-  double get _existingRateValue => double.tryParse(_existingRate.text) ?? 0;
-  double get _origPrincipalValue =>
-      double.tryParse(_origPrincipal.text) ?? 0;
-  int get _emisPaidValue => int.tryParse(_emisPaid.text) ?? 0;
-  double get _principalValue => double.tryParse(_principal.text) ?? 0;
-  double get _rateValue => double.tryParse(_rate.text) ?? 0;
-  int get _yearsValue => int.tryParse(_years.text) ?? 0;
-  int get _monthsValue => int.tryParse(_months.text) ?? 0;
-  int get _emiDayValue => (int.tryParse(_emiDay.text) ?? 5).clamp(1, 31);
-  int get _newMonths => _yearsValue * 12 + _monthsValue;
-
-  bool get _trackValid =>
-      _name.text.trim().isNotEmpty &&
-      _outstandingValue > 0 &&
-      _existingEmiValue > 0;
-
-  bool get _newValid =>
-      _name.text.trim().isNotEmpty &&
-      _principalValue > 0 &&
-      _newMonths > 0 &&
-      (_rateValue >= 0 || _rateValue == 0);
-
-  // ---- track-existing preview ----
-
-  int get _existingMonthsLeft => FinanceCalculator.solveTenureMonths(
-    _outstandingValue,
-    _existingRateValue,
-    _existingEmiValue,
+Future<void> showPaymentDetailSheet(
+  BuildContext context, {
+  required String loanId,
+  required int index,
+}) {
+  return showAppSheet<void>(
+    context,
+    (_) => _PaymentDetailSheet(loanId: loanId, index: index),
   );
-
-  double get _existingInterestLeft {
-    if (_existingMonthsLeft <= 0) return 0;
-    return FinanceCalculator.amortize(
-      balance: _outstandingValue,
-      annualRate: _existingRateValue,
-      emi: _existingEmiValue,
-      firstDue: _existingStart,
-    ).interest;
-  }
-
-  /// Outstanding implied by the original principal and how many EMIs are
-  /// already behind you — lets the app fill the balance for you.
-  double? get _derivedOutstanding {
-    final original = _origPrincipalValue;
-    final paid = _emisPaidValue;
-    if (original <= 0 || paid <= 0 || _existingEmiValue <= 0) return null;
-    final schedule = FinanceCalculator.amortize(
-      balance: original,
-      annualRate: _existingRateValue,
-      emi: _existingEmiValue,
-      firstDue: _existingStart,
-    );
-    if (schedule.entries.isEmpty) return null;
-    final index =
-        (paid < schedule.entries.length ? paid : schedule.entries.length) - 1;
-    return schedule.entries[index].balance;
-  }
-
-  void _tryDeriveOutstanding() {
-    final derived = _derivedOutstanding;
-    if (derived != null && derived > 0 && !_outstandingTouched) {
-      _outstanding.text = derived.round().toString();
-    }
-  }
-
-  /// Synthetic payment history for the EMIs already paid before tracking
-  /// started, marked `imported` so they are excluded from ledger linking.
-  List<LoanPayment> _backfillPayments() {
-    final paid = _emisPaidValue;
-    if (paid <= 0 || _existingEmiValue <= 0) return const [];
-    final tempLoan = Loan(
-      id: '',
-      name: '',
-      lender: '',
-      type: _type,
-      outstanding: 0,
-      original: 0,
-      rate: _existingRateValue,
-      emi: _existingEmiValue,
-      emiDay: _emiDayValue,
-      tenureMonths: null,
-      startDate: _existingStart,
-    );
-    final dates = FinanceCalculator.recentEmiDates(
-      tempLoan,
-      paid,
-      now: DateTime.now(),
-    );
-    if (dates.isEmpty) return const [];
-    // Split each backfilled EMI from an amortization anchored where the
-    // backfill begins (or at the original principal when known).
-    final base = _origPrincipalValue > 0
-        ? _origPrincipalValue
-        : _outstandingValue;
-    final schedule = FinanceCalculator.amortize(
-      balance: base,
-      annualRate: _existingRateValue,
-      emi: _existingEmiValue,
-      firstDue: dates.first,
-    );
-    return [
-      for (var i = 0; i < dates.length; i++)
-        LoanPayment(
-          date: dates[i],
-          amount: _existingEmiValue,
-          type: LoanPaymentType.emi,
-          interest: i < schedule.entries.length
-              ? schedule.entries[i].interest
-              : 0,
-          principal: i < schedule.entries.length
-              ? schedule.entries[i].principal
-              : _existingEmiValue,
-          imported: true,
-        ),
-    ];
-  }
-
-  // ---- new-loan preview ----
-
-  double get _previewEmi {
-    if (_useCustomEmi) return double.tryParse(_customEmi.text) ?? 0;
-    if (_principalValue <= 0 || _newMonths <= 0) return 0;
-    return FinanceCalculator.emiFor(_principalValue, _rateValue, _newMonths);
-  }
-
-  int get _effectiveNewMonths {
-    if (!_useCustomEmi) return _newMonths;
-    final emi = double.tryParse(_customEmi.text) ?? 0;
-    if (emi <= 0) return 0;
-    return FinanceCalculator.solveTenureMonths(
-      _principalValue,
-      _rateValue,
-      emi,
-    );
-  }
-
-  double get _newTotalInterest {
-    final months = _effectiveNewMonths;
-    if (months <= 0) return 0;
-    return (_previewEmi * months - _principalValue).clamp(0, double.infinity);
-  }
-
-  Future<void> _add() async {
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      ref.read(toastProvider.notifier).show('Name the loan');
-      return;
-    }
-    final repo = ref.read(loanRepositoryProvider);
-
-    if (_mode == _AddMode.trackExisting) {
-      if (_outstandingValue <= 0) {
-        ref.read(toastProvider.notifier).show('Enter what you still owe');
-        return;
-      }
-      if (_existingEmiValue <= 0) {
-        ref.read(toastProvider.notifier).show('Enter your monthly EMI');
-        return;
-      }
-      await repo.addLoan(
-        Loan(
-          id: '',
-          name: name,
-          lender: _lender.text.trim(),
-          type: _type,
-          outstanding: _outstandingValue,
-          original: _origPrincipalValue > 0
-              ? _origPrincipalValue
-              : _outstandingValue,
-          rate: _existingRateValue,
-          emi: _existingEmiValue,
-          emiDay: _emiDayValue,
-          tenureMonths: null,
-          startDate: _existingStart,
-          customEmi: true,
-          payments: _backfillPayments(),
-        ),
-      );
-    } else {
-      if (_principalValue <= 0) {
-        ref.read(toastProvider.notifier).show('Enter the principal');
-        return;
-      }
-      if (_newMonths <= 0) {
-        ref.read(toastProvider.notifier).show('Enter the tenure');
-        return;
-      }
-      final emi = _previewEmi;
-      if (emi <= 0) {
-        ref.read(toastProvider.notifier).show('EMI must be positive');
-        return;
-      }
-      await repo.addLoan(
-        Loan(
-          id: '',
-          name: name,
-          lender: _lender.text.trim(),
-          type: _type,
-          outstanding: _principalValue,
-          original: _principalValue,
-          rate: _rateValue,
-          emi: emi.roundToDouble(),
-          emiDay: _emiDayValue,
-          tenureMonths: _effectiveNewMonths > 0 ? _effectiveNewMonths : _newMonths,
-          startDate: _newStart,
-          customEmi: _useCustomEmi,
-        ),
-      );
-    }
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    ref.read(toastProvider.notifier).show('Loan added');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const PremiumSheetHeader(
-          icon: 'debt',
-          title: 'Add debt',
-          subtitle: 'Track an existing loan in seconds, or plan a new one.',
-        ),
-        const SizedBox(height: 16),
-        SegmentedControl<_AddMode>(
-          options: const [
-            SegmentedOption(_AddMode.trackExisting, 'Track existing'),
-            SegmentedOption(_AddMode.newLoan, 'New loan'),
-          ],
-          selected: _mode,
-          onChanged: (value) => setState(() {
-            _mode = value;
-            _type = value == _AddMode.newLoan
-                ? LoanType.home
-                : LoanType.personal;
-          }),
-        ),
-        const SizedBox(height: 16),
-        const PremiumLabel('Name', requiredField: true),
-        PremiumField(
-          controller: _name,
-          hint: _mode == _AddMode.newLoan ? 'e.g. Home loan' : 'e.g. Car loan',
-          icon: 'debt',
-          capitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.next,
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const PremiumLabel('Lender'),
-                  PremiumField(
-                    controller: _lender,
-                    hint: 'HDFC Bank',
-                    capitalization: TextCapitalization.words,
-                    textInputAction: TextInputAction.next,
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const PremiumLabel('EMI day'),
-                  PremiumField(
-                    controller: _mode == _AddMode.newLoan
-                        ? _emiDay
-                        : _existingEmiDay,
-                    hint: '1–31',
-                    number: true,
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        const PremiumLabel('Type'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final type in LoanType.values)
-              AppPill(
-                label: type.label,
-                active: _type == type,
-                onTap: () => setState(() => _type = type),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        if (_mode == _AddMode.trackExisting) ...[
-          const PremiumLabel('Still owed (outstanding)', requiredField: true),
-          PremiumField(
-            controller: _outstanding,
-            hint: '0',
-            number: true,
-            large: true,
-            prefix: '₹ ',
-            onChanged: (_) => setState(() => _outstandingTouched = true),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    PremiumLabel('Original amount (optional)'),
-                    PremiumField(
-                      controller: _origPrincipal,
-                      hint: 'Enables auto-fill',
-                      number: true,
-                      prefix: '₹ ',
-                      onChanged: (_) => setState(_tryDeriveOutstanding),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    PremiumLabel('EMIs already paid (optional)'),
-                    PremiumField(
-                      controller: _emisPaid,
-                      hint: 'e.g. 21',
-                      number: true,
-                      onChanged: (_) => setState(_tryDeriveOutstanding),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (_derivedOutstanding != null && !_outstandingTouched)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                'Balance auto-filled from $_emisPaidValue paid EMIs — correct it if your statement differs.',
-                style: AppTypography.sans(size: 11, color: c.mu),
-              ),
-            ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const PremiumLabel('Monthly EMI', requiredField: true),
-                    PremiumField(
-                      controller: _existingEmi,
-                      hint: '0',
-                      number: true,
-                      prefix: '₹ ',
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    PremiumLabel('Rate % p.a. (optional)'),
-                    PremiumField(
-                      controller: _existingRate,
-                      hint: '0 = interest-free',
-                      number: true,
-                      suffix: '%',
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _DateField(
-            label: 'Loan start date',
-            value: _existingStart,
-            caption: _emisPaidValue > 0
-                ? 'When the loan began — $_emisPaidValue paid EMIs are backfilled from here.'
-                : 'When the loan began. With "EMIs already paid" set, history is backfilled automatically.',
-            onTap: () async {
-              final picked = await _pickDate(context, _existingStart);
-              if (picked != null) {
-                setState(() {
-                  _existingStart = picked;
-                  _tryDeriveOutstanding();
-                });
-              }
-            },
-          ),
-          const SizedBox(height: 14),
-          _PayoffPreviewCard(
-            emi: _existingEmiValue,
-            months: _existingMonthsLeft,
-            interest: _existingInterestLeft,
-            balance: _outstandingValue,
-          ),
-        ] else ...[
-          const PremiumLabel('Principal', requiredField: true),
-          PremiumField(
-            controller: _principal,
-            hint: '0',
-            number: true,
-            large: true,
-            prefix: '₹ ',
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const PremiumLabel('Rate % p.a.', requiredField: true),
-                    PremiumField(
-                      controller: _rate,
-                      hint: '9.0',
-                      number: true,
-                      suffix: '%',
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const PremiumLabel('Tenure', requiredField: true),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: PremiumField(
-                            controller: _years,
-                            hint: 'yr',
-                            number: true,
-                            suffix: 'yr',
-                            onChanged: (_) => setState(() {}),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: PremiumField(
-                            controller: _months,
-                            hint: 'mo',
-                            number: true,
-                            suffix: 'mo',
-                            onChanged: (_) => setState(() {}),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _DateField(
-            label: 'Start date',
-            value: _newStart,
-            caption: 'When the loan begins. Change it to backdate the plan.',
-            onTap: () async {
-              final picked = await _pickDate(context, _newStart);
-              if (picked != null) setState(() => _newStart = picked);
-            },
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Custom EMI (overrides the computed one)',
-                  style: AppTypography.sans(size: 13, color: c.tx),
-                ),
-              ),
-              AppToggle(
-                value: _useCustomEmi,
-                onChanged: (value) => setState(() {
-                  _useCustomEmi = value;
-                  if (value) {
-                    _customEmi.text = _previewEmi.round().toString();
-                  }
-                }),
-              ),
-            ],
-          ),
-          if (_useCustomEmi)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: PremiumField(
-                controller: _customEmi,
-                hint: 'Monthly EMI',
-                number: true,
-                prefix: '₹ ',
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-          const SizedBox(height: 14),
-          PremiumSummaryCard(
-            icon: 'debt',
-            eyebrow: _useCustomEmi ? 'Payoff at this EMI' : 'Estimated EMI',
-            value: '${rupee(_previewEmi)} /mo',
-            caption: _effectiveNewMonths <= 0
-                ? 'Check the rate and tenure'
-                : '${FinanceCalculator.resultLabel(_effectiveNewMonths)} · ${rupee(_newTotalInterest)} total interest',
-            accent: c.ac,
-          ),
-        ],
-        const SizedBox(height: 18),
-        PrimaryButton(
-          label: 'Add loan',
-          onTap: _mode == _AddMode.trackExisting
-              ? (_trackValid ? _add : null)
-              : (_newValid ? _add : null),
-        ),
-      ],
-    );
-  }
 }
 
-class _PayoffPreviewCard extends StatelessWidget {
-  const _PayoffPreviewCard({
-    required this.emi,
-    required this.months,
-    required this.interest,
-    required this.balance,
-  });
-
-  final double emi;
-  final int months;
-  final double interest;
-  final double balance;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    if (emi <= 0 || balance <= 0) {
-      return const SizedBox.shrink();
-    }
-    final stalled = months <= 0;
-    return PremiumSummaryCard(
-      icon: 'debt',
-      eyebrow: 'Payoff preview',
-      value: stalled ? 'EMI too small' : FinanceCalculator.resultLabel(months),
-      caption: stalled
-          ? 'This EMI does not cover the monthly interest — the balance will grow.'
-          : '${rupee(interest)} interest left · free by ${FinanceCalculator.resultLabel(months)}',
-      accent: stalled ? c.co : c.ac,
-    );
-  }
-}
-
-class _DateField extends StatelessWidget {
-  const _DateField({
-    required this.label,
-    required this.value,
-    required this.caption,
-    required this.onTap,
-  });
-
-  final String label;
-  final DateTime value;
-  final String caption;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        PremiumLabel(label),
-        Pressable(
-          onTap: onTap,
-          child: Container(
-            height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            decoration: BoxDecoration(
-              color: c.c2,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            alignment: Alignment.centerLeft,
-            child: Text(
-              isoDate(value),
-              style: AppTypography.sans(size: 14, color: c.tx),
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(caption, style: AppTypography.sans(size: 11, color: c.mu)),
-      ],
-    );
-  }
-}
-
-// --------------------------------------------------------------- edit loan ---
-
-Future<void> showEditLoanSheet(BuildContext context, String loanId) {
-  return showAppSheet<void>(context, (_) => _EditLoanSheet(loanId: loanId));
-}
-
-class _EditLoanSheet extends ConsumerStatefulWidget {
-  const _EditLoanSheet({required this.loanId});
+class _PaymentDetailSheet extends ConsumerWidget {
+  const _PaymentDetailSheet({required this.loanId, required this.index});
 
   final String loanId;
+  final int index;
 
   @override
-  ConsumerState<_EditLoanSheet> createState() => _EditLoanSheetState();
-}
-
-class _EditLoanSheetState extends ConsumerState<_EditLoanSheet> {
-  late final TextEditingController _name;
-  late final TextEditingController _lender;
-  late final TextEditingController _outstanding;
-  late final TextEditingController _original;
-  late final TextEditingController _rate;
-  late final TextEditingController _emi;
-  late final TextEditingController _emiDay;
-  late final TextEditingController _tenureMonths;
-  late LoanType _type;
-  late DateTime _startDate;
-  late bool _customEmi;
-
-  @override
-  void initState() {
-    super.initState();
-    final loan = ref.read(financeSnapshotProvider).loanById(widget.loanId);
-    _name = TextEditingController(text: loan?.name ?? '');
-    _lender = TextEditingController(text: loan?.lender ?? '');
-    _outstanding = TextEditingController(
-      text: loan?.outstanding.round().toString() ?? '',
-    );
-    _original = TextEditingController(
-      text: loan?.original.round().toString() ?? '',
-    );
-    _rate = TextEditingController(text: loan?.rate.toString() ?? '');
-    _emi = TextEditingController(text: loan?.emi.round().toString() ?? '');
-    _emiDay = TextEditingController(text: loan?.emiDay.toString() ?? '');
-    _tenureMonths = TextEditingController(
-      text: loan?.tenureMonths?.toString() ?? '',
-    );
-    _type = loan?.type ?? LoanType.other;
-    _startDate = loan?.startDate ?? DateTime.now();
-    _customEmi = loan?.customEmi ?? true;
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _lender.dispose();
-    _outstanding.dispose();
-    _original.dispose();
-    _rate.dispose();
-    _emi.dispose();
-    _emiDay.dispose();
-    _tenureMonths.dispose();
-    super.dispose();
-  }
-
-  double get _outstandingValue => double.tryParse(_outstanding.text) ?? 0;
-  double get _originalValue => double.tryParse(_original.text) ?? 0;
-  double get _rateValue => double.tryParse(_rate.text) ?? 0;
-  double get _emiValue => double.tryParse(_emi.text) ?? 0;
-  int get _emiDayValue => (int.tryParse(_emiDay.text) ?? 1).clamp(1, 31);
-  int? get _tenureValue => int.tryParse(_tenureMonths.text);
-
-  ({int months, double interest}) get _preview {
-    final months = FinanceCalculator.solveTenureMonths(
-      _outstandingValue,
-      _rateValue,
-      _emiValue,
-    );
-    final interest = months <= 0
-        ? 0.0
-        : FinanceCalculator.amortize(
-            balance: _outstandingValue,
-            annualRate: _rateValue,
-            emi: _emiValue,
-            firstDue: _startDate,
-          ).interest;
-    return (months: months, interest: interest);
-  }
-
-  Future<void> _save() async {
-    final loan = ref.read(financeSnapshotProvider).loanById(widget.loanId);
-    if (loan == null) return;
-    final updated = loan.copyWith(
-      name: _name.text.trim().isEmpty ? loan.name : _name.text.trim(),
-      lender: _lender.text.trim(),
-      type: _type,
-      outstanding: double.tryParse(_outstanding.text) ?? loan.outstanding,
-      original: double.tryParse(_original.text) ?? loan.original,
-      rate: double.tryParse(_rate.text) ?? loan.rate,
-      emi: double.tryParse(_emi.text) ?? loan.emi,
-      emiDay: _emiDayValue,
-      tenureMonths: int.tryParse(_tenureMonths.text) ?? loan.tenureMonths,
-      startDate: _startDate,
-      customEmi: _customEmi,
-    );
-    await ref.read(loanRepositoryProvider).updateLoan(updated);
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    ref.read(toastProvider.notifier).show('Loan updated');
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.spend;
-    final loan = ref.watch(financeSnapshotProvider).loanById(widget.loanId);
-    final preview = _preview;
-    final recorded = loan?.payments.length ?? 0;
-
+    final loan = ref.watch(financeSnapshotProvider).loanById(loanId);
+    if (loan == null || index >= loan.payments.length) {
+      return const SizedBox.shrink();
+    }
+    final payment = loan.payments[index];
+    final balanceAfter = LoanEngine.normalized(
+      loan.copyWith(payments: loan.payments.take(index + 1).toList()),
+    ).outstanding;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SheetTitle('Edit loan'),
-        const SizedBox(height: 12),
-        LabeledField(
-          label: 'Loan name',
-          child: _LoanField(controller: _name, hint: 'Name'),
+        PremiumSheetHeader(
+          icon: 'receipt',
+          title: payment.kind.label,
+          subtitle: '${fullDate(payment.date)} · ${loan.name}',
+          accent: loan.type.color,
         ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: LabeledField(
-                label: 'Lender',
-                child: _LoanField(controller: _lender, hint: 'Lender'),
+        const SizedBox(height: 16),
+        AppCard(
+          child: Column(
+            children: [
+              DetailRow(
+                label: 'Amount paid',
+                value: rupee(payment.amount),
+                bold: true,
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: LabeledField(
-                label: 'Loan type',
-                child: AppSelect<LoanType>(
-                  value: _type,
-                  options: [
-                    for (final type in LoanType.values)
-                      AppSelectOption(type, type.label),
-                  ],
-                  onChanged: (value) =>
-                      setState(() => _type = value ?? LoanType.other),
-                ),
+              DetailRow(
+                label: 'Interest',
+                value: rupee(payment.interest),
+                valueColor: c.co,
               ),
-            ),
-          ],
-        ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: LabeledField(
-                label: 'Outstanding',
-                child: _LoanField(
-                  controller: _outstanding,
-                  hint: 'Outstanding',
-                  number: true,
-                  onChanged: () => setState(() {}),
-                ),
+              DetailRow(
+                label: 'Principal',
+                value: rupee(payment.principal),
+                valueColor: c.ac,
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: LabeledField(
-                label: 'Original principal',
-                child: _LoanField(
-                  controller: _original,
-                  hint: 'Original',
-                  number: true,
-                  onChanged: () => setState(() {}),
-                ),
-              ),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Text(
-            '$recorded payments recorded — record or delete payments to change '
-            'history; this field sets today\'s balance.',
-            style: AppTypography.sans(size: 11, color: c.mu),
+              DetailRow(label: 'Balance after', value: rupee(balanceAfter)),
+            ],
           ),
         ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: LabeledField(
-                label: 'Rate · % p.a.',
-                child: _LoanField(
-                  controller: _rate,
-                  hint: 'Rate % p.a.',
-                  number: true,
-                  onChanged: () => setState(() {}),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: LabeledField(
-                label: 'Monthly EMI',
-                child: _LoanField(
-                  controller: _emi,
-                  hint: 'EMI',
-                  number: true,
-                  onChanged: () => setState(() => _customEmi = true),
-                ),
-              ),
-            ),
-          ],
-        ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: LabeledField(
-                label: 'Tenure in months (optional)',
-                child: _LoanField(
-                  controller: _tenureMonths,
-                  hint: 'e.g. 60',
-                  number: true,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: LabeledField(
-                label: 'EMI day (1–31)',
-                child: _LoanField(
-                  controller: _emiDay,
-                  hint: 'EMI day',
-                  number: true,
-                ),
-              ),
-            ),
-          ],
-        ),
-        LabeledField(
-          label: 'Start date',
-          child: GestureDetector(
-            onTap: () async {
-              final picked = await _pickDate(context, _startDate);
-              if (picked != null) setState(() => _startDate = picked);
-            },
-            child: Container(
-              height: 48,
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 13),
-              decoration: BoxDecoration(
-                color: c.c2,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              alignment: Alignment.centerLeft,
-              child: Text(
-                isoDate(_startDate),
-                style: AppTypography.sans(size: 13, color: c.tx),
-              ),
+        if (payment.imported || payment.ledgerTxId == null)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: PremiumNotice(
+              text: 'This entry was imported, so it has no linked ledger '
+                  'transaction. Deleting it updates the balance only.',
             ),
           ),
-        ),
         Row(
           children: [
             Expanded(
-              child: Text(
-                'EMI was set by hand',
-                style: AppTypography.sans(size: 12, color: c.mu),
+              child: AppButton(
+                label: 'Edit',
+                centered: true,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  showLogPaymentSheet(
+                    context,
+                    loanId,
+                    paymentToEdit: payment,
+                    editIndex: index,
+                  );
+                },
               ),
             ),
-            if (_customEmi && _originalValue > 0 && (_tenureValue ?? 0) > 0)
-              Pressable(
-                onTap: () => setState(() {
-                  _emi.text = FinanceCalculator.emiFor(
-                    _originalValue,
-                    _rateValue,
-                    _tenureValue!,
-                  ).round().toString();
-                  _customEmi = false;
-                }),
-                child: Text(
-                  'Reset to computed',
-                  style: AppTypography.sans(size: 12, color: c.ac),
-                ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: AppButton(
+                label: 'Delete',
+                color: c.co,
+                centered: true,
+                onTap: () async {
+                  final confirmed = await _confirmDelete(context);
+                  if (!confirmed || !context.mounted) return;
+                  try {
+                    await ref
+                        .read(loanRepositoryProvider)
+                        .deleteLoanPayment(loanId, index);
+                  } catch (_) {
+                    ref.read(toastProvider.notifier).show('Could not delete');
+                    return;
+                  }
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop();
+                  ref
+                      .read(toastProvider.notifier)
+                      .show('Payment deleted — balance restored');
+                },
               ),
-            const SizedBox(width: 8),
-            AppToggle(
-              value: _customEmi,
-              onChanged: (value) => setState(() => _customEmi = value),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        if (_emiValue > 0 && _outstandingValue > 0)
-          _PayoffPreviewCard(
-            emi: _emiValue,
-            months: preview.months,
-            interest: preview.interest,
-            balance: _outstandingValue,
-          ),
-        PrimaryButton(label: 'Save changes', onTap: _save),
       ],
     );
   }
 }
 
-class _LoanField extends StatelessWidget {
-  const _LoanField({
-    required this.controller,
-    required this.hint,
-    this.number = false,
-    this.onChanged,
-  });
-
-  final TextEditingController controller;
-  final String hint;
-  final bool number;
-  final VoidCallback? onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return Container(
-      height: 48,
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 13),
-      decoration: BoxDecoration(
-        color: c.c2,
-        borderRadius: BorderRadius.circular(14),
+Future<bool> _confirmDelete(BuildContext context) async {
+  final c = context.spend;
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      backgroundColor: c.c1,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      title: Text('Delete this payment?', style: AppTypography.serif(size: 22, color: c.tx)),
+      content: Text(
+        'The ledger transaction is removed too and the principal it paid is '
+        'added back to the balance.',
+        style: AppTypography.sans(size: 13, color: c.mu, height: 1.45),
       ),
-      alignment: Alignment.centerLeft,
-      child: TextField(
-        controller: controller,
-        textAlignVertical: TextAlignVertical.center,
-        keyboardType: number ? TextInputType.number : TextInputType.text,
-        onChanged: onChanged == null ? null : (_) => onChanged!(),
-        style: AppTypography.sans(size: 13, color: c.tx),
-        decoration: InputDecoration(
-          isDense: true,
-          contentPadding: EdgeInsets.zero,
-          border: InputBorder.none,
-          hintText: hint,
-          hintStyle: AppTypography.sans(size: 13, color: c.mu),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text('Cancel', style: AppTypography.sans(size: 14, color: c.mu)),
         ),
-      ),
-    );
-  }
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(
+            'Delete',
+            style: AppTypography.sans(
+              size: 14,
+              color: c.co,
+              weight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+  return result ?? false;
 }

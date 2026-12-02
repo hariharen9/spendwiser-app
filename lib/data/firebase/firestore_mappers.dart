@@ -12,6 +12,7 @@ import '../models/split_group.dart';
 import '../models/subscription.dart';
 import '../models/transaction.dart';
 import '../services/finance_calculator.dart';
+import '../services/loan_engine.dart';
 import 'firestore_utils.dart';
 
 const cardGradients = <List<Color>>[
@@ -226,6 +227,12 @@ Loan loanFromDoc(
   final emi = asDouble(data['emi']) > 0
       ? asDouble(data['emi'])
       : FinanceCalculator.emiFor(original, rate, months);
+  final emiDay = asInt(
+    data['mobileEmiDay'],
+    asInt(data['emiDay'], start.day),
+  ).clamp(1, 31);
+  final firstEmiDate = parseFirestoreDate(data['mobileFirstEmiDate']);
+  final balanceDate = parseFirestoreDate(data['mobileBalanceDate']);
 
   final sortedPayments = List<Map<String, dynamic>>.from(paymentDocs)
     ..sort(
@@ -234,81 +241,95 @@ Loan loanFromDoc(
       ),
     );
 
-  final schedule = months > 0
-      ? FinanceCalculator.amortize(
-          balance: original,
-          annualRate: rate,
-          emi: emi,
-          firstDue: start,
-        )
-      : null;
-
-  final importedOutstanding = data['currentOutstanding'];
-  double outstanding;
-  if (importedOutstanding is num) {
-    outstanding = importedOutstanding.toDouble().clamp(0.0, original);
-  } else {
-    outstanding = original;
-    if (sortedPayments.isNotEmpty) {
-      if (schedule == null || schedule.entries.isEmpty) {
-        outstanding = 0;
-      } else if (sortedPayments.length >= schedule.entries.length) {
-        outstanding = 0;
-      } else {
-        outstanding = schedule.entries[sortedPayments.length - 1].balance;
-      }
-    }
-  }
-
   final payments = <LoanPayment>[];
   for (final raw in (data['importedPayments'] as List?) ?? const []) {
     final payment = asMap(raw);
+    final amount = asDouble(payment['amount']).abs();
+    final interest = asDouble(payment['interest']);
     payments.add(
       LoanPayment(
         date: parseFirestoreDate(payment['date']) ?? now,
-        amount: asDouble(payment['amount']).abs(),
-        type: asString(payment['type']) == 'prepayment'
-            ? LoanPaymentType.prepayment
-            : LoanPaymentType.emi,
-        interest: asDouble(payment['interest']),
-        principal: asDouble(payment['principal']),
+        amount: amount,
+        interest: interest,
+        principal: asDouble(payment['principal']) > 0
+            ? asDouble(payment['principal'])
+            : amount - interest,
+        kind: asString(payment['type']) == 'prepayment'
+            ? LoanPaymentKind.prepayment
+            : LoanPaymentKind.emi,
         imported: true,
       ),
     );
   }
-  for (var i = 0; i < sortedPayments.length; i++) {
-    final doc = sortedPayments[i];
+  for (final doc in sortedPayments) {
     final amount = asDouble(doc['amount']).abs();
-    final entry = schedule != null && i < schedule.entries.length
-        ? schedule.entries[i]
-        : null;
+    final interest = asDouble(doc['mobileInterest']).clamp(0.0, amount);
     payments.add(
       LoanPayment(
         date: parseFirestoreDate(doc['date']) ?? now,
         amount: amount,
-        type: LoanPaymentType.emi,
-        interest: entry?.interest ?? 0,
-        principal: entry?.principal ?? amount,
+        interest: interest,
+        principal: doc['mobilePrincipal'] is num
+            ? asDouble(doc['mobilePrincipal'])
+            : amount - interest,
+        kind: LoanPaymentKind.fromName(asString(doc['mobileKind'])),
+        ledgerTxId: asString(doc['id']).isEmpty ? null : asString(doc['id']),
       ),
     );
   }
   payments.sort((a, b) => a.date.compareTo(b.date));
 
-  return Loan(
+  final documentedAnchor = data['mobileBalance'] is num
+      ? asDouble(data['mobileBalance'])
+      : null;
+  final anchor = documentedAnchor ??
+      (asInt(data['mobileDataVersion']) >= 1
+          ? null
+          : _legacyAnchor(data, sortedPayments));
+
+  final loan = Loan(
     id: id,
     name: asString(data['name'], 'Loan'),
     lender: asString(data['mobileLender']),
     type: loanTypeFromRemote(asString(data['type'])),
-    outstanding: outstanding,
-    original: original,
+    outstanding:
+        anchor ??
+        (asDouble(data['currentOutstanding']) > 0
+            ? asDouble(data['currentOutstanding'])
+            : original),
+    original: original > 0 ? original : asDouble(data['currentOutstanding']),
     rate: rate,
     emi: emi,
-    emiDay: asInt(data['mobileEmiDay'], asInt(data['emiDay'], start.day)).clamp(1, 31),
+    emiDay: emiDay,
     tenureMonths: months > 0 ? months : null,
     startDate: start,
-    customEmi: asBool(data['mobileCustomEmi']),
     payments: payments,
+    customEmi: asBool(data['mobileCustomEmi']),
+    firstEmiDate: firstEmiDate,
+    balanceDate: balanceDate,
+    anchor: anchor,
+    nextDueOverride: parseFirestoreDate(data['mobileNextDueOverride']),
+    completed: asBool(data['mobileCompleted']),
+    completedOn: parseFirestoreDate(data['mobileCompletedOn']),
   );
+  return LoanEngine.normalized(loan);
+}
+
+/// Anchor for documents written by older app builds: the tracked balance as
+/// of the day tracking started, with that period's transactions described in
+/// `importedPayments`.
+double _legacyAnchor(
+  Map<String, dynamic> data,
+  List<Map<String, dynamic>> paymentDocs,
+) {
+  final tracked = data['currentOutstanding'];
+  if (tracked is num) return tracked.toDouble();
+  final imported = (data['importedPayments'] as List?) ?? const [];
+  if (imported.isEmpty) return asDouble(data['loanAmount']);
+  final last = asMap(imported.last);
+  final remaining = asDouble(last['remaining']);
+  if (remaining > 0) return remaining;
+  return asDouble(last['principal']) > 0 ? 0 : asDouble(data['loanAmount']);
 }
 
 RecurringTransaction recurringFromDoc(String id, Map<String, dynamic> data) {

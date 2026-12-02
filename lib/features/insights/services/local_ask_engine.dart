@@ -5,6 +5,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/date_helpers.dart';
 import '../../../data/models/finance_snapshot.dart';
 import '../../../data/services/finance_calculator.dart';
+import '../../../data/services/loan_engine.dart';
 
 class LocalAskBar {
   const LocalAskBar({
@@ -179,25 +180,32 @@ abstract final class LocalAskEngine {
 
     // 4. Loans & EMIs
     if (RegExp(r'\b(loan|loans|emi|emis|debt)\b').hasMatch(q)) {
-      final totalEmi = snapshot.loans.fold<double>(0, (s, l) => s + l.emi);
-      final sortedLoans = [...snapshot.loans]
+      final now = DateTime.now();
+      final open = snapshot.loans.where((l) => !l.completed).toList();
+      final totalEmi = open.fold<double>(0, (s, l) => s + l.emi);
+      final sortedLoans = [...open]
         ..sort((a, b) => b.outstanding.compareTo(a.outstanding));
       final maxLoan = sortedLoans.isEmpty
           ? 1.0
           : sortedLoans.first.outstanding.clamp(1.0, double.infinity);
+      final overdue = open
+          .where((l) => LoanEngine.state(l, now: now).nextEmi?.overdue ?? false)
+          .length;
       return LocalAskResult(
         headline: 'Loan outstanding',
-        amount: snapshot.loanOutstanding,
+        amount: open.fold<double>(0, (s, l) => s + l.outstanding),
         subtitle:
-            '${snapshot.loans.length} loan${snapshot.loans.length == 1 ? '' : 's'} · '
-            '${rupee(totalEmi)}/mo total EMI',
+            '${open.length} active loan${open.length == 1 ? '' : 's'} · '
+            '${rupee(totalEmi)}/mo total EMI'
+            '${overdue > 0 ? ' · $overdue overdue' : ''}',
         bars: [
           for (final l in sortedLoans.take(4))
             LocalAskBar(
               label: l.name,
               valueText: rupee(l.outstanding),
               ratio: (l.outstanding / maxLoan).clamp(0.0, 1.0),
-              sublabel: '${rupee(l.emi)}/mo · ${l.rate.toStringAsFixed(1)}%',
+              sublabel:
+                  '${rupee(l.emi)}/mo · ${l.rate == 0 ? 'interest-free' : '${l.rate.toStringAsFixed(1)}%'}',
             ),
         ],
       );

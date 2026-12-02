@@ -6,6 +6,7 @@ import '../../../core/utils/date_helpers.dart';
 import '../../../data/models/app_settings.dart';
 import '../../../data/models/finance_snapshot.dart';
 import '../../../data/services/finance_calculator.dart';
+import '../../../data/services/loan_engine.dart';
 
 class AskAiException implements Exception {
   const AskAiException(this.message);
@@ -125,23 +126,24 @@ abstract final class AskAiClient {
         )
         .toList();
 
-    Map<String, dynamic>? payoffSummary;
-    if (snapshot.loans.isNotEmpty) {
-      final avalanche = FinanceCalculator.simulatePayoff(
-        snapshot,
-        5000,
-        PayoffStrategy.avalanche,
-      );
-      final snowball = FinanceCalculator.simulatePayoff(
-        snapshot,
-        5000,
-        PayoffStrategy.snowball,
-      );
-      payoffSummary = {
-        'avalancheWithExtra5k':
-            '${avalanche.months} months, interest ${rupee(avalanche.interest)}',
-        'snowballWithExtra5k':
-            '${snowball.months} months, interest ${rupee(snowball.interest)}',
+    Map<String, dynamic>? loanSummary;
+    final openLoans = snapshot.loans.where((l) => !l.completed).toList();
+    if (openLoans.isNotEmpty) {
+      final totals = LoanEngine.totals(openLoans);
+      final next = totals.nextEmi;
+      loanSummary = {
+        'outstanding': rupee(totals.outstanding),
+        'monthlyEmis': rupee(totals.monthlyEmi),
+        'weightedRate': '${totals.weightedRate.toStringAsFixed(2)}%',
+        'nextEmi': next == null
+            ? null
+            : '${rupee(next.amount)} on ${isoDate(next.date)}'
+                '${next.overdue ? ' (overdue)' : ''}',
+        'missingPayments': totals.overdueCount,
+        'interestRemaining': rupee(totals.interestRemaining),
+        'payoffBy': totals.payoffDate == null
+            ? null
+            : isoDate(totals.payoffDate!),
       };
     }
 
@@ -182,9 +184,11 @@ abstract final class AskAiClient {
       ],
       'loans': [
         for (final l in snapshot.loans)
-          '${l.name}: outstanding ${rupee(l.outstanding)}, EMI ${rupee(l.emi)}/mo @ ${l.rate}%',
+          if (!l.completed)
+            '${l.name}: balance ${rupee(l.outstanding)}, EMI ${rupee(l.emi)}/mo '
+                '@ ${l.rate}% (${l.payments.length} payments logged)',
       ],
-      'debtPayoffPlanner': ?payoffSummary,
+      'loansSummary': ?loanSummary,
       'budgets': [
         for (final b in snapshot.budgets)
           '${b.category}: spent ${rupee(b.spent)} / ${rupee(b.limit)}',

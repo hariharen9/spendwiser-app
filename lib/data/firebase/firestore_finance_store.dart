@@ -24,6 +24,7 @@ import '../repositories/i_split_repository.dart';
 import '../repositories/i_subscription_repository.dart';
 import '../repositories/i_transaction_repository.dart';
 import '../services/finance_calculator.dart';
+import '../services/loan_engine.dart';
 import 'demo_data_seeder.dart';
 import 'firestore_mappers.dart';
 import 'firestore_refs.dart';
@@ -1044,58 +1045,110 @@ class FirestoreFinanceStore
 
   // ------------------------------------------------------------------- loans ---
 
+  /// Fields shared with the web app, kept exactly as before so the web
+  /// dashboard keeps working; engine-specific values live under `mobile*`.
+  Map<String, dynamic> _loanCore(Loan loan) => {
+    'name': loan.name,
+    'loanAmount': loan.original,
+    'interestRate': loan.rate,
+    'tenure': (loan.tenureMonths ?? 0) ~/ 12,
+    'tenureInMonths': loan.tenureMonths,
+    'emi': loan.emi,
+    'startDate': firestoreDate(loan.startDate),
+    'type': remoteLoanType(loan.type),
+    'mobileLender': loan.lender,
+    'mobileEmiDay': loan.emiDay,
+    'mobileCustomEmi': loan.customEmi,
+    'mobileDataVersion': 1,
+    'currentOutstanding': loan.outstanding,
+  };
+
+  /// Engine-specific fields for **creating** a document: never contains
+  /// `FieldValue.delete()` sentinels (add() rejects those), so absent values
+  /// are simply omitted.
+  Map<String, dynamic> _engineFields(Loan loan) => {
+    'mobileBalance': loan.anchorBalance,
+    if (loan.balanceDate != null)
+      'mobileBalanceDate': firestoreDate(loan.balanceDate!),
+    if (loan.firstEmiDate != null)
+      'mobileFirstEmiDate': firestoreDate(loan.firstEmiDate!),
+    if (loan.nextDueOverride != null)
+      'mobileNextDueOverride': firestoreDate(loan.nextDueOverride!),
+    'mobileCompleted': loan.completed,
+    if (loan.completedOn != null)
+      'mobileCompletedOn': firestoreDate(loan.completedOn!),
+  };
+
+  /// Engine fields for **updating** an existing document: clears fields that
+  /// are now absent with `FieldValue.delete()`.
+  Map<String, dynamic> _engineFieldsForUpdate(Loan loan) => {
+    'mobileBalance': loan.anchorBalance,
+    'mobileBalanceDate': loan.balanceDate == null
+        ? FieldValue.delete()
+        : firestoreDate(loan.balanceDate!),
+    'mobileFirstEmiDate': loan.firstEmiDate == null
+        ? FieldValue.delete()
+        : firestoreDate(loan.firstEmiDate!),
+    'mobileNextDueOverride': loan.nextDueOverride == null
+        ? FieldValue.delete()
+        : firestoreDate(loan.nextDueOverride!),
+    'mobileCompleted': loan.completed,
+    'mobileCompletedOn': loan.completedOn == null
+        ? FieldValue.delete()
+        : firestoreDate(loan.completedOn!),
+  };
+
+  Loan? _loanById(String loanId) => _snapshot.loanById(loanId);
+
+  String _paymentMerchant(Loan loan, LoanPaymentKind kind) => switch (kind) {
+    LoanPaymentKind.emi => 'EMI Payment - ${loan.name}',
+    LoanPaymentKind.partial => 'Part Payment - ${loan.name}',
+    LoanPaymentKind.prepayment => 'Prepayment - ${loan.name}',
+  };
+
+  Map<String, dynamic> _paymentPayload({
+    required Loan loan,
+    required LoanPayment payment,
+    required String accountId,
+    required bool isMock,
+  }) => {
+    'name': _paymentMerchant(loan, payment.kind),
+    'amount': -payment.amount,
+    'date': firestoreDate(payment.date),
+    'category': 'Bills & EMIs',
+    'type': 'expense',
+    if (accountId.isNotEmpty) 'accountId': accountId,
+    'loanId': loan.id,
+    'comments': payment.kind.label,
+    'mobileInterest': payment.interest,
+    'mobilePrincipal': payment.principal,
+    'mobileKind': payment.kind.name,
+    'isMock': isMock,
+  };
+
   @override
   Future<Loan> addLoan(Loan loan) async {
-    final start = loan.startDate;
-    await refs.loans.add({
-      'name': loan.name,
-      'loanAmount': loan.original,
-      'interestRate': loan.rate,
-      'tenure': (loan.tenureMonths ?? 0) ~/ 12,
-      'tenureInMonths': loan.tenureMonths,
-      'emi': loan.emi,
-      'startDate': firestoreDate(start),
-      'type': remoteLoanType(loan.type),
-      'isMock': false,
-      'mobileLender': loan.lender,
-      'mobileEmiDay': loan.emiDay,
-      'mobileCustomEmi': loan.customEmi,
-      'currentOutstanding': loan.outstanding,
-    });
-    return Loan(
-      id: '',
-      name: loan.name,
-      lender: loan.lender,
-      type: loan.type,
-      outstanding: loan.outstanding,
-      original: loan.original,
-      rate: loan.rate,
-      emi: loan.emi,
-      emiDay: loan.emiDay,
-      tenureMonths: loan.tenureMonths,
-      startDate: start,
-      customEmi: loan.customEmi,
-    );
+    try {
+      final stored = LoanEngine.normalized(loan);
+      await refs.loans.add({
+        ..._loanCore(stored),
+        ..._engineFields(stored),
+        'isMock': false,
+      });
+      return stored;
+    } catch (error) {
+      _error('Could not add loan: $error');
+      rethrow;
+    }
   }
 
   @override
   Future<void> updateLoan(Loan loan) async {
     try {
+      final stored = LoanEngine.normalized(loan);
       await refs.loans.doc(loan.id).update({
-        'name': loan.name,
-        'loanAmount': loan.original,
-        'interestRate': loan.rate,
-        'tenure': (loan.tenureMonths ?? 0) ~/ 12,
-        'tenureInMonths': loan.tenureMonths,
-        'emi': loan.emi,
-        'startDate': firestoreDate(loan.startDate),
-        'type': remoteLoanType(loan.type),
-        'mobileLender': loan.lender,
-        // Previously these were never written back, so EMI-day edits were
-        // silently lost and outstanding corrections never reached the cloud.
-        'mobileEmiDay': loan.emiDay,
-        'mobileCustomEmi': loan.customEmi,
-        'currentOutstanding': loan.outstanding,
+        ..._loanCore(stored),
+        ..._engineFieldsForUpdate(stored),
       });
     } catch (error) {
       _error('Could not update loan: $error');
@@ -1105,6 +1158,17 @@ class FirestoreFinanceStore
   @override
   Future<void> removeLoan(String loanId) async {
     try {
+      final payments = _transactionDocs.entries
+          .where((entry) => asString(entry.value['loanId']) == loanId)
+          .map((entry) => refs.transactions.doc(entry.key))
+          .toList();
+      if (payments.isNotEmpty) {
+        final batch = refs.db.batch();
+        for (final doc in payments) {
+          batch.delete(doc);
+        }
+        await batch.commit();
+      }
       await refs.loans.doc(loanId).delete();
     } catch (error) {
       _error('Could not remove loan: $error');
@@ -1112,79 +1176,181 @@ class FirestoreFinanceStore
   }
 
   @override
-  Future<void> recordLoanPayment({
-    required String loanId,
-    required double amount,
-    required LoanPaymentType type,
-    required DateTime date,
-    required String accountId,
-    double? interestOverride,
-  }) async {
+  Future<Loan> recordLoanPayment(LoanPaymentRequest request) async {
+    final loan = _loanById(request.loanId);
+    if (loan == null) throw StateError('Loan not found');
     try {
-      final doc = _loanDocs[loanId];
-      final name = asString(doc?['name'], 'Loan');
-      // Current balance: prefer the live snapshot, fall back to the doc.
-      final outstanding =
-          _snapshot.loanById(loanId)?.outstanding ??
-          asDouble(doc?['currentOutstanding']);
-      final rate = asDouble(doc?['interestRate']);
-      final interest = interestOverride?.clamp(0.0, amount.abs())
-          ?? (type == LoanPaymentType.emi
-              ? math.min(amount.abs(), outstanding * rate / 1200)
-              : 0.0);
-      final principal = math.min(
-        outstanding,
-        math.max(0.0, amount.abs() - interest),
-      );
-      await refs.transactions.add({
-        'name': 'EMI Payment - $name',
-        'amount': -amount.abs(),
-        'date': firestoreDate(date),
-        'category': 'Bills & EMIs',
-        'type': 'expense',
-        'accountId': accountId,
-        'loanId': loanId,
-        'comments': type == LoanPaymentType.prepayment
-            ? 'Prepayment'
-            : 'EMI payment',
-        'createdAt': nowIso(),
-        'isMock': false,
+      final count = request.catchUpCount.clamp(1, 24);
+      final dates = count > 1
+          ? LoanEngine.unpaidEmiDatesBefore(loan, request.date, count: count)
+          : const <DateTime>[];
+      final usedDates = dates.isEmpty ? <DateTime>[request.date] : dates;
+      final per = request.amount / usedDates.length;
+      final batch = refs.db.batch();
+      var working = loan;
+      for (final date in usedDates) {
+        if (working.outstanding <= 0) break;
+        final split = LoanEngine.split(
+          loan: working,
+          amount: per,
+          date: date,
+          kind: request.kind,
+          interestOverride: usedDates.length == 1
+              ? request.interestOverride
+              : null,
+        );
+        final payment = LoanPayment(
+          date: date,
+          amount: split.amount,
+          interest: split.interest,
+          principal: split.principal,
+          kind: request.kind,
+        );
+        final doc = refs.transactions.doc();
+        batch.set(
+          doc,
+          {
+            ..._paymentPayload(
+              loan: working,
+              payment: payment,
+              accountId: request.accountId,
+              isMock: false,
+            ),
+            'createdAt': nowIso(),
+          },
+        );
+        working = LoanEngine.addPayment(
+          working,
+          payment.copyWithLedger(doc.id),
+        );
+      }
+      batch.update(refs.loans.doc(loan.id), {
+        ..._engineFieldsForUpdate(working),
+        'currentOutstanding': working.outstanding,
       });
-      // Keep the authoritative balance on the loan doc in sync; the mapper
-      // prefers currentOutstanding over the payment-count heuristic.
-      await refs.loans.doc(loanId).update({
-        'currentOutstanding': math.max(0, outstanding - principal),
-      });
+      await batch.commit();
+      return working;
     } catch (error) {
       _error('Could not record loan payment: $error');
+      rethrow;
     }
   }
 
   @override
-  Future<void> deleteLoanPayment(String loanId, int paymentIndex) async {
+  Future<Loan> editLoanPayment({
+    required String loanId,
+    required int index,
+    required double amount,
+    required DateTime date,
+    required LoanPaymentKind kind,
+    double? interestOverride,
+    String? accountId,
+  }) async {
+    final loan = _loanById(loanId);
+    if (loan == null) throw StateError('Loan not found');
+    if (index < 0 || index >= loan.payments.length) return loan;
     try {
-      final entries =
-          _transactionDocs.entries
-              .where((entry) => asString(entry.value['loanId']) == loanId)
-              .toList()
-            ..sort(
-              (a, b) => (parseFirestoreDate(a.value['date']) ?? DateTime(2000))
-                  .compareTo(
-                    parseFirestoreDate(b.value['date']) ?? DateTime(2000),
-                  ),
-            );
-      if (paymentIndex < 0 || paymentIndex >= entries.length) return;
-      await refs.transactions.doc(entries[paymentIndex].key).delete();
-      // Restore the balance by the principal that payment carried.
-      final loan = _snapshot.loanById(loanId);
-      if (loan != null && paymentIndex < loan.payments.length) {
-        final restored = loan.outstanding + loan.payments[paymentIndex].principal;
-        await refs.loans.doc(loanId).update({
-          'currentOutstanding': restored,
-        });
+      final old = loan.payments[index];
+      final without = LoanEngine.removePayment(loan, index);
+      final txId = old.ledgerTxId;
+      final existing = txId == null ? null : _transactionDocs[txId];
+      final doc = existing != null && txId != null
+          ? refs.transactions.doc(txId)
+          : refs.transactions.doc();
+      final payment = LoanEngine.makePayment(
+        loan: without,
+        amount: amount,
+        date: date,
+        kind: kind,
+        interestOverride: interestOverride,
+        ledgerTxId: doc.id,
+      );
+      final withPayment = LoanEngine.addPayment(without, payment);
+      final batch = refs.db.batch();
+      batch.set(doc, {
+        ..._paymentPayload(
+          loan: loan,
+          payment: payment,
+          accountId: accountId ?? asString(existing?['accountId']),
+          isMock: existing == null ? false : asBool(existing['isMock']),
+        ),
+        'createdAt': existing?['createdAt'] ?? nowIso(),
+      });
+      batch.update(refs.loans.doc(loan.id), {
+        ..._engineFieldsForUpdate(withPayment),
+        'currentOutstanding': withPayment.outstanding,
+      });
+      await batch.commit();
+      return withPayment;
+    } catch (error) {
+      _error('Could not edit loan payment: $error');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<Loan> deleteLoanPayment(String loanId, int paymentIndex) async {
+    final loan = _loanById(loanId);
+    if (loan == null) throw StateError('Loan not found');
+    if (paymentIndex < 0 || paymentIndex >= loan.payments.length) return loan;
+    try {
+      final payment = loan.payments[paymentIndex];
+      final next = LoanEngine.removePayment(loan, paymentIndex);
+      final txId = payment.ledgerTxId;
+      final batch = refs.db.batch();
+      if (txId != null && txId.isNotEmpty && _transactionDocs.containsKey(txId)) {
+        batch.delete(refs.transactions.doc(txId));
       }
+      batch.update(refs.loans.doc(loan.id), {
+        ..._engineFieldsForUpdate(next),
+        'currentOutstanding': next.outstanding,
+      });
+      await batch.commit();
+      return next;
     } catch (error) {
       _error('Could not delete loan payment: $error');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<Loan> reconcileLoan({
+    required String loanId,
+    required double balance,
+    required DateTime date,
+  }) async {
+    final loan = _loanById(loanId);
+    if (loan == null) throw StateError('Loan not found');
+    try {
+      final next = LoanEngine.reconcile(loan, balance: balance, date: date);
+      await refs.loans.doc(loan.id).update({
+        ..._engineFieldsForUpdate(next),
+        'currentOutstanding': next.outstanding,
+      });
+      return next;
+    } catch (error) {
+      _error('Could not reconcile loan: $error');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<Loan> setLoanCompleted({
+    required String loanId,
+    required bool completed,
+    DateTime? on,
+  }) async {
+    final loan = _loanById(loanId);
+    if (loan == null) throw StateError('Loan not found');
+    try {
+      final next = completed
+          ? LoanEngine.complete(loan, on: on)
+          : LoanEngine.reopen(loan);
+      await refs.loans.doc(loan.id).update(_engineFieldsForUpdate(next));
+      return next;
+    } catch (error) {
+      _error('Could not update loan status: $error');
+      rethrow;
     }
   }
 

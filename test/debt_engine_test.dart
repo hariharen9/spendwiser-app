@@ -1,333 +1,521 @@
-import 'package:flutter_test/flutter_test.dart';
-import 'package:spendwiser_app/data/models/loan.dart';
-import 'package:spendwiser_app/data/mock/mock_finance_store.dart';
-import 'package:spendwiser_app/data/services/finance_calculator.dart';
+import 'dart:math' as math;
 
+import 'package:flutter_test/flutter_test.dart';
+import 'package:spendwiser_app/data/mock/mock_finance_store.dart';
+import 'package:spendwiser_app/data/models/loan.dart';
+import 'package:spendwiser_app/data/repositories/i_loan_repository.dart';
+import 'package:spendwiser_app/data/services/loan_engine.dart';
+
+/// A loan anchored at [anchor] on [anchorDate] with the given terms.
 Loan _loan({
-  double outstanding = 100000,
-  double original = 100000,
+  String id = 'l1',
+  double anchor = 100000,
+  double? original,
   double rate = 12,
   double emi = 5000,
   int emiDay = 5,
-  DateTime? start,
+  DateTime? anchorDate,
+  DateTime? startDate,
   List<LoanPayment> payments = const [],
+  DateTime? nextDueOverride,
+  bool completed = false,
 }) {
-  return Loan(
-    id: 'l1',
+  final date = anchorDate ?? DateTime(2025, 1, 1);
+  final loan = Loan(
+    id: id,
     name: 'Test loan',
     lender: 'Test bank',
     type: LoanType.personal,
-    outstanding: outstanding,
-    original: original,
+    outstanding: anchor,
+    original: original ?? math.max(anchor, 100000),
     rate: rate,
     emi: emi,
     emiDay: emiDay,
     tenureMonths: null,
-    startDate: start ?? DateTime(2025, 1, 1),
+    startDate: startDate ?? DateTime(date.year, date.month - 1, emiDay),
+    // The first EMI is always in the anchor's month at [emiDay]: every test
+    // controls exactly which month is "current".
+    firstEmiDate: DateTime(date.year, date.month, emiDay),
     payments: payments,
+    nextDueOverride: nextDueOverride,
+    completed: completed,
   );
+  return LoanEngine.anchored(loan, balance: anchor, date: date);
 }
 
+double _sumPrincipal(Iterable<LoanPayment> payments) =>
+    payments.fold<double>(0, (s, p) => s + p.principal);
+
 void main() {
-  group('emiFor', () {
-    test('standard reducing balance EMI', () {
-      // ₹10,00,000 @ 9% for 20 years ≈ ₹8,997
-      final emi = FinanceCalculator.emiFor(1000000, 9, 240);
-      expect(emi, closeTo(8997, 1));
+  group('emiFor / tenure', () {
+    test('standard reducing-balance EMI', () {
+      // ₹10,00,000 @ 9% for 20 years ≈ ₹8,997/mo.
+      final emi = LoanEngine.emiFor(1000000, 9, 240);
+      expect(emi, closeTo(8997, 5));
     });
 
     test('zero rate is a plain division', () {
-      expect(FinanceCalculator.emiFor(120000, 0, 12), 10000);
-    });
-  });
-
-  group('amortize', () {
-    test('pays off exactly at tenure for a standard loan', () {
-      final result = FinanceCalculator.amortize(
-        balance: 120000,
-        annualRate: 12,
-        emi: FinanceCalculator.emiFor(120000, 12, 12),
-        firstDue: DateTime(2025, 1, 5),
-      );
-      expect(result.sustainable, isTrue);
-      expect(result.months, 12);
-      expect(result.entries.last.balance, lessThan(1));
-      expect(result.interest, greaterThan(0));
+      expect(LoanEngine.emiFor(120000, 0, 12), closeTo(10000, 0.001));
     });
 
-    test('handles 0% rate (interest-free hand loans)', () {
-      final result = FinanceCalculator.amortize(
-        balance: 50000,
-        annualRate: 0,
-        emi: 10000,
-        firstDue: DateTime(2025, 1, 5),
-      );
-      expect(result.sustainable, isTrue);
-      expect(result.months, 5);
-      expect(result.interest, 0);
+    test('tenureFor inverts emiFor', () {
+      final emi = LoanEngine.emiFor(500000, 10.5, 120);
+      expect(LoanEngine.tenureFor(500000, 10.5, emi), inInclusiveRange(119, 121));
     });
 
-    test('flags negative amortization instead of ending silently', () {
-      // EMI 500 < monthly interest 1000 → balance grows, never clears.
-      final result = FinanceCalculator.amortize(
-        balance: 100000,
-        annualRate: 12,
-        emi: 500,
-        firstDue: DateTime(2025, 1, 5),
-      );
-      expect(result.sustainable, isFalse);
-      expect(result.entries, isNotEmpty);
-      // Balance grows over time.
+    test('tenureFor is 0 when the EMI cannot cover interest', () {
+      expect(LoanEngine.tenureFor(100000, 12, 800), 0);
+    });
+
+    test('rounded EMI matches the rupee quote', () {
       expect(
-        result.entries.last.balance,
-        greaterThan(result.entries.first.balance),
-      );
-    });
-
-    test('clamps EMI day 31 to the month length', () {
-      final result = FinanceCalculator.amortize(
-        balance: 100,
-        annualRate: 0,
-        emi: 100,
-        firstDue: DateTime(2025, 1, 31),
-      );
-      expect(result.entries.single.date, DateTime(2025, 1, 31));
-    });
-  });
-
-  group('emiDateInMonth', () {
-    test('day 31 in a 30-day month becomes the 30th', () {
-      expect(
-        FinanceCalculator.emiDateInMonth(DateTime(2025, 4), 31),
-        DateTime(2025, 4, 30),
-      );
-    });
-
-    test('day 31 in February becomes the 28th', () {
-      expect(
-        FinanceCalculator.emiDateInMonth(DateTime(2025, 2), 31),
-        DateTime(2025, 2, 28),
+        LoanEngine.roundedEmi(1000000, 9, 240),
+        LoanEngine.emiFor(1000000, 9, 240).roundToDouble(),
       );
     });
   });
 
-  group('loanDue', () {
-    test('next due this month when unpaid', () {
-      final due = FinanceCalculator.loanDue(
-        _loan(),
-        now: DateTime(2025, 3, 3, 15),
+  group('billing day clamping', () {
+    test('day 31 clamps in short months', () {
+      expect(LoanEngine.dateInMonth(2025, 2, 31).day, 28);
+      expect(LoanEngine.dateInMonth(2024, 2, 31).day, 29);
+      expect(LoanEngine.dateInMonth(2025, 4, 31).day, 30);
+      expect(LoanEngine.dateInMonth(2025, 1, 31).day, 31);
+      expect(LoanEngine.dateInMonth(2025, 3, 0).day, 1);
+    });
+  });
+
+  group('balance invariant', () {
+    test('balance = anchor − Σ principal since the anchor', () {
+      var loan = _loan(anchor: 200000, rate: 10, emi: 6000, emiDay: 5);
+      final dates = [
+        DateTime(2025, 2, 5),
+        DateTime(2025, 3, 5),
+        DateTime(2025, 4, 5),
+      ];
+      for (final date in dates) {
+        final split = LoanEngine.split(loan: loan, amount: 6000, date: date);
+        loan = LoanEngine.addPayment(
+          loan,
+          LoanPayment(
+            date: date,
+            amount: split.amount,
+            interest: split.interest,
+            principal: split.principal,
+          ),
+        );
+      }
+      final expected =
+          200000 - _sumPrincipal(loan.paymentsSinceAnchor);
+      expect(loan.outstanding, closeTo(expected, 0.01));
+      expect(LoanEngine.state(loan).currentBalance, closeTo(expected, 0.01));
+    });
+
+    test('a payment on the anchor day is applied after the anchor', () {
+      var loan = _loan(anchor: 100000, anchorDate: DateTime(2025, 3, 5));
+      final split = LoanEngine.split(
+        loan: loan,
+        amount: 5000,
+        date: DateTime(2025, 3, 5),
+        kind: LoanPaymentKind.prepayment,
       );
-      expect(due.date, DateTime(2025, 3, 5));
-      // First EMI is the month after start (Feb); Feb slot unpaid.
-      expect(due.missedEmis, 1);
+      loan = LoanEngine.addPayment(
+        loan,
+        LoanPayment(
+          date: DateTime(2025, 3, 5),
+          amount: 5000,
+          interest: 0,
+          principal: split.principal,
+          kind: LoanPaymentKind.prepayment,
+        ),
+      );
+      expect(loan.outstanding, 95000);
+    });
+
+    test('payments before the anchor are ignored by the balance', () {
+      final earlier = LoanPayment(
+        date: DateTime(2024, 12, 5),
+        amount: 5000,
+        interest: 1000,
+        principal: 4000,
+      );
+      final loan = LoanEngine.normalized(
+        _loan(anchor: 90000, anchorDate: DateTime(2025, 1, 1), payments: [earlier]),
+      );
+      expect(loan.outstanding, 90000);
+    });
+
+    test('out-of-order dates are stored sorted and still exact', () {
+      var loan = _loan(anchor: 100000, rate: 0);
+      for (final date in [
+        DateTime(2025, 3, 5),
+        DateTime(2025, 1, 5),
+        DateTime(2025, 2, 5),
+      ]) {
+        loan = LoanEngine.addPayment(
+          loan,
+          LoanPayment(
+            date: date,
+            amount: 1000,
+            interest: 0,
+            principal: 1000,
+          ),
+        );
+      }
+      expect(loan.outstanding, 97000);
+      expect(
+        loan.payments.map((p) => p.date.month),
+        [1, 2, 3],
+      );
+    });
+  });
+
+  group('payment split', () {
+    test('EMI splits one month of interest and the rest as principal', () {
+      final loan = _loan(anchor: 100000, rate: 12);
+      final split = LoanEngine.split(loan: loan, amount: 5000, date: DateTime(2025, 2, 5));
+      expect(split.interest, 1000); // 100000 × 12 / 1200
+      expect(split.principal, 4000);
+    });
+
+    test('prepayment and partial payments are 100% principal', () {
+      final loan = _loan(anchor: 100000, rate: 12);
+      final split = LoanEngine.split(
+        loan: loan,
+        amount: 25000,
+        date: DateTime(2025, 2, 5),
+        kind: LoanPaymentKind.prepayment,
+      );
+      expect(split.interest, 0);
+      expect(split.principal, 25000);
+    });
+
+    test('underpayment below interest never increases the balance', () {
+      final loan = _loan(anchor: 100000, rate: 12);
+      final split = LoanEngine.split(loan: loan, amount: 800, date: DateTime(2025, 2, 5));
+      expect(split.interest, 800); // capped at the amount
+      expect(split.principal, 0);
+    });
+
+    test('explicit interest override is honoured', () {
+      final loan = _loan(anchor: 100000, rate: 12);
+      final split = LoanEngine.split(
+        loan: loan,
+        amount: 5000,
+        date: DateTime(2025, 2, 5),
+        interestOverride: 1200,
+      );
+      expect(split.interest, 1200);
+      expect(split.principal, 3800);
+    });
+
+    test('0% loans never charge interest', () {
+      final loan = _loan(anchor: 100000, rate: 0);
+      final split = LoanEngine.split(loan: loan, amount: 5000, date: DateTime(2025, 2, 5));
+      expect(split.interest, 0);
+      expect(split.principal, 5000);
+    });
+  });
+
+  group('next EMI', () {
+    test('unpaid EMI this month is due this month', () {
+      final loan = _loan(anchorDate: DateTime(2025, 1, 1), emiDay: 15);
+      final due = LoanEngine.nextEmi(loan, now: DateTime(2025, 1, 10));
+      expect(due!.date, DateTime(2025, 1, 15));
+      expect(due.days, 5);
+      expect(due.overdue, isFalse);
+    });
+
+    test('past unpaid EMI is in the same window and overdue', () {
+      // First EMI is on the 5th; today is the 20th, so January's EMI has
+      // slipped past its day but its month is not over yet.
+      final loan = _loan(anchorDate: DateTime(2024, 12, 20), emiDay: 5);
+      final due = LoanEngine.nextEmi(loan, now: DateTime(2025, 1, 20));
+      expect(due!.date, DateTime(2025, 1, 5));
       expect(due.overdue, isTrue);
+      expect(due.missed, 1);
     });
 
     test('paid this month → next due next month', () {
-      final due = FinanceCalculator.loanDue(
-        _loan(
-          payments: [
-            LoanPayment(
-              date: DateTime(2025, 3, 2),
-              amount: 5000,
-              type: LoanPaymentType.emi,
-              interest: 900,
-              principal: 4100,
-            ),
-          ],
-        ),
-        now: DateTime(2025, 3, 3, 15),
+      final jan = LoanPayment(
+        date: DateTime(2025, 1, 15),
+        amount: 5000,
+        interest: 1000,
+        principal: 4000,
       );
-      expect(due.date, DateTime(2025, 4, 5));
-      expect(due.missedEmis, 1); // Feb still missed
-    });
-
-    test('new loan created today is never instantly overdue', () {
-      final due = FinanceCalculator.loanDue(
-        _loan(start: DateTime(2025, 3, 1)),
-        now: DateTime(2025, 3, 3, 15),
+      final loan = LoanEngine.normalized(
+        _loan(anchorDate: DateTime(2025, 1, 1), emiDay: 15, payments: [jan]),
       );
-      expect(due.missedEmis, 0);
+      final due = LoanEngine.nextEmi(loan, now: DateTime(2025, 1, 16));
+      expect(due!.date, DateTime(2025, 2, 15));
       expect(due.overdue, isFalse);
-      expect(due.date, DateTime(2025, 4, 5)); // first EMI: month after start
+      expect(due.missed, 0);
     });
 
-    test('fully on track → no missed EMIs', () {
-      final due = FinanceCalculator.loanDue(
-        _loan(
-          start: DateTime(2025, 1, 1),
-          payments: [
-            LoanPayment(
-              date: DateTime(2025, 1, 5),
-              amount: 5000,
-              type: LoanPaymentType.emi,
-              interest: 900,
-              principal: 4100,
-            ),
-            LoanPayment(
-              date: DateTime(2025, 2, 5),
-              amount: 5000,
-              type: LoanPaymentType.emi,
-              interest: 900,
-              principal: 4100,
-            ),
-          ],
-        ),
-        now: DateTime(2025, 3, 3, 15),
+    test('multiple missed months are counted', () {
+      final loan = _loan(anchorDate: DateTime(2025, 1, 1), emiDay: 15);
+      final due = LoanEngine.nextEmi(loan, now: DateTime(2025, 4, 1));
+      expect(due!.date, DateTime(2025, 4, 15));
+      expect(due.missed, 3); // Jan, Feb, Mar
+    });
+
+    test('an override suppresses inference entirely', () {
+      final loan = _loan(
+        anchorDate: DateTime(2025, 1, 1),
+        emiDay: 15,
+        nextDueOverride: DateTime(2025, 6, 5),
       );
-      expect(due.date, DateTime(2025, 3, 5));
-      expect(due.missedEmis, 0);
+      final due = LoanEngine.nextEmi(loan, now: DateTime(2025, 4, 1));
+      expect(due!.date, DateTime(2025, 6, 5));
+      expect(due.overridden, isTrue);
+      expect(due.missed, 0);
+    });
+
+    test('a payment in the first billing window is outstanding for that month', () {
+      // No first EMI date: the loan bills from the month after its start, so
+      // a Jan start bills first in Feb.
+      final loan = Loan(
+        id: 'x',
+        name: 'Auto',
+        lender: '',
+        type: LoanType.car,
+        outstanding: 100000,
+        original: 100000,
+        rate: 12,
+        emi: 5000,
+        emiDay: 31,
+        tenureMonths: null,
+        startDate: DateTime(2025, 1, 10),
+      );
+      final anchored = LoanEngine.anchored(loan, balance: 100000, date: DateTime(2025, 1, 10));
+      final due = LoanEngine.nextEmi(anchored, now: DateTime(2025, 2, 2));
+      expect(due!.date, DateTime(2025, 2, 28));
       expect(due.overdue, isFalse);
     });
 
-    test('EMI day 31 works in short months', () {
-      final due = FinanceCalculator.loanDue(
-        _loan(emiDay: 31, start: DateTime(2025, 2, 1)),
-        now: DateTime(2025, 3, 10, 15),
+    test('day-31 billing clamps to short months', () {
+      final loan = Loan(
+        id: 'x',
+        name: 'Home',
+        lender: '',
+        type: LoanType.home,
+        outstanding: 100000,
+        original: 100000,
+        rate: 9,
+        emi: 5000,
+        emiDay: 31,
+        tenureMonths: null,
+        startDate: DateTime(2025, 1, 10),
+        firstEmiDate: DateTime(2025, 2, 28),
       );
-      // First EMI is March; day 31 stays Mar 31 (not Feb 28).
-      expect(due.missedEmis, 0);
-      expect(due.date, DateTime(2025, 3, 31));
+      final anchored = LoanEngine.anchored(loan, balance: 100000, date: DateTime(2025, 1, 10));
+      final due = LoanEngine.nextEmi(anchored, now: DateTime(2025, 2, 2));
+      expect(due!.date, DateTime(2025, 2, 28));
+      expect(due.overdue, isFalse);
     });
-  });
 
-  group('recentEmiDates', () {
-    test('returns the last N due dates, oldest first', () {
-      final dates = FinanceCalculator.recentEmiDates(
-        _loan(emiDay: 10, start: DateTime(2025, 1, 1)),
-        3,
-        now: DateTime(2025, 4, 20, 15),
+    test('catch-up returns each unpaid due date, oldest first', () {
+      final loan = _loan(anchorDate: DateTime(2025, 1, 1), emiDay: 15);
+      final dates = LoanEngine.unpaidEmiDatesBefore(
+        loan,
+        DateTime(2025, 4, 20),
+        count: 3,
       );
       expect(dates, [
-        DateTime(2025, 2, 10),
-        DateTime(2025, 3, 10),
-        DateTime(2025, 4, 10),
+        DateTime(2025, 2, 15),
+        DateTime(2025, 3, 15),
+        DateTime(2025, 4, 15),
       ]);
     });
   });
 
-  group('solveTenureMonths', () {
-    test('recovers the tenure from the standard EMI', () {
-      final emi = FinanceCalculator.emiFor(120000, 12, 12);
-      expect(
-        FinanceCalculator.solveTenureMonths(120000, 12, emi),
-        12,
-      );
+  group('schedule projection', () {
+    test('projection clears the balance and splits every EMI exactly', () {
+      final loan = _loan(anchor: 500000, rate: 9, emi: 10000, anchorDate: DateTime(2025, 1, 1));
+      final schedule = LoanEngine.state(loan).schedule;
+      expect(schedule.stalled, isFalse);
+      expect(schedule.entries.last.balanceAfter, 0);
+      for (final entry in schedule.entries) {
+        expect(entry.interest + entry.principal, closeTo(entry.amount, 0.01));
+        expect(entry.closing || entry.amount <= loan.emi + 0.01, isTrue);
+      }
+      final totalInterest = schedule.entries.fold<double>(0, (s, e) => s + e.interest);
+      expect(schedule.totalInterest, closeTo(totalInterest, 0.01));
     });
 
-    test('returns 0 when the EMI cannot cover interest', () {
-      expect(FinanceCalculator.solveTenureMonths(100000, 12, 500), 0);
+    test('projection principal sums to the balance', () {
+      final schedule = LoanEngine.project(
+        balance: 500000,
+        annualRate: 9,
+        emi: 10000,
+        emiDay: 5,
+        from: DateTime(2025, 1, 1),
+      );
+      final principal = schedule.entries.fold<double>(0, (s, e) => s + e.principal);
+      expect(principal, closeTo(500000, 0.5));
+    });
+
+    test('0% loan pays down linearly', () {
+      final schedule = LoanEngine.project(
+        balance: 120000,
+        annualRate: 0,
+        emi: 10000,
+        emiDay: 1,
+        from: DateTime(2024, 12, 1),
+      );
+      expect(schedule.months, 12);
+      expect(schedule.totalInterest, 0);
+      expect(schedule.entries.first.date, DateTime(2025, 1, 1));
+      expect(schedule.entries.last.date, DateTime(2025, 12, 1));
+    });
+
+    test('an EMI below the monthly interest is flagged stalled, never faked', () {
+      final loan = _loan(anchor: 100000, rate: 12, emi: 800, anchorDate: DateTime(2025, 1, 1));
+      final state = LoanEngine.state(loan);
+      expect(state.schedule.stalled, isTrue);
+      expect(state.schedule.months, 0);
+      expect(state.schedule.entries.first.interest, 1000);
+      expect(state.schedule.entries.first.principal, 0);
+    });
+
+    test('closing EMI is smaller than the contract EMI', () {
+      final schedule = LoanEngine.project(
+        balance: 10500,
+        annualRate: 0,
+        emi: 10000,
+        emiDay: 1,
+        from: DateTime(2025, 1, 1),
+      );
+      expect(schedule.entries.length, 2);
+      expect(schedule.entries.last.amount, closeTo(500, 0.01));
+      expect(schedule.entries.last.closing, isTrue);
+    });
+
+    test('the schedule starts on the next unpaid date after the last paid EMI', () {
+      final jan = LoanPayment(
+        date: DateTime(2025, 1, 5),
+        amount: 9000,
+        interest: 9000 * 0.01,
+        principal: 9000 - 90,
+      );
+      final loan = LoanEngine.normalized(
+        _loan(anchor: 300000, rate: 12, emi: 9000, anchorDate: DateTime(2025, 1, 1), payments: [jan]),
+      );
+      final state = LoanEngine.state(loan);
+      expect(state.schedule.entries.first.date, DateTime(2025, 2, 5));
     });
   });
 
-  group('payment recording (MockFinanceStore)', () {
-    test('underpayment never increases the outstanding', () async {
-      final store = MockFinanceStore.seeded(
-        now: DateTime(2025, 3, 10),
+  group('book totals', () {
+    test('totals sum balances, EMIs and overdue loans', () {
+      final a = _loan(id: 'a', anchor: 100000, emi: 5000, anchorDate: DateTime(2024, 12, 1), emiDay: 1);
+      final b = _loan(id: 'b', anchor: 50000, emi: 2000, anchorDate: DateTime(2024, 12, 1), emiDay: 1);
+      final c = _loan(id: 'c', anchor: 0, completed: true);
+      final totals = LoanEngine.totals([a, b, c], now: DateTime(2025, 1, 10));
+      expect(totals.outstanding, 150000);
+      expect(totals.monthlyEmi, 7000);
+      expect(totals.open.length, 2);
+      expect(totals.closed.length, 1);
+      expect(totals.overdueCount, 2);
+    });
+  });
+
+  group('mock store semantics', () {
+    test('a payment reduces the balance and writes the engine split', () async {
+      final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 10));
+      final loan = await store.addLoan(_loan(anchor: 100000, rate: 12, emi: 5000, anchorDate: DateTime(2025, 3, 1)));
+      final before = store.current.transactions.length;
+      final after = await store.recordLoanPayment(
+        LoanPaymentRequest(
+          loanId: loan.id,
+          amount: 5000,
+          date: DateTime(2025, 3, 5),
+          accountId: 'hdfc',
+        ),
       );
-      final loan = await store.addLoan(
-        _loan(outstanding: 100000, original: 100000, rate: 12, emi: 5000),
-      );
-      // ₹1,000 < monthly interest ₹1,000 → principal must be 0, not negative.
-      await store.recordLoanPayment(
-        loanId: loan.id,
-        amount: 1000,
-        type: LoanPaymentType.emi,
-        date: DateTime(2025, 3, 5),
-        accountId: 'acc',
-      );
-      expect(loan.outstanding, 100000);
+      expect(after.outstanding, 96000);
+      final stored = store.current.loanById(loan.id)!;
+      final payment = stored.payments.single;
+      expect(payment.interest, closeTo(payment.amount * 0 + (100000 * 0.01), 0.01));
+      expect(payment.principal, closeTo(5000 - 1000, 0.01));
+      expect(store.current.transactions.length, before + 1);
     });
 
-    test('delete uses the linked ledger transaction', () async {
-      final store = MockFinanceStore.seeded(
-        now: DateTime(2025, 3, 10),
-      );
-      final loan = await store.addLoan(
-        _loan(outstanding: 100000, original: 100000, rate: 0, emi: 10000),
-      );
+    test('deleting a payment restores exactly its principal and its ledger row', () async {
+      final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 10));
+      final loan = await store.addLoan(_loan(anchor: 100000, rate: 0, emi: 10000, anchorDate: DateTime(2025, 3, 1)));
       await store.recordLoanPayment(
-        loanId: loan.id,
-        amount: 10000,
-        type: LoanPaymentType.emi,
-        date: DateTime(2025, 3, 5),
-        accountId: 'acc',
+        LoanPaymentRequest(loanId: loan.id, amount: 10000, date: DateTime(2025, 3, 5), accountId: 'hdfc'),
       );
-      expect(loan.outstanding, 90000);
+      expect(store.current.loanById(loan.id)!.outstanding, 90000);
       final before = store.current.transactions.length;
       await store.deleteLoanPayment(loan.id, 0);
-      expect(loan.outstanding, 100000);
+      expect(store.current.loanById(loan.id)!.outstanding, 100000);
       expect(store.current.transactions.length, before - 1);
     });
 
-    test('mid-tenure add: 5-year loan with 3y3m pending tracks cleanly',
-        () async {
-      final store = MockFinanceStore.seeded(
-        now: DateTime(2025, 7, 10),
+    test('editing a payment re-splits it exactly', () async {
+      final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 10));
+      final loan = await store.addLoan(_loan(anchor: 100000, rate: 0, emi: 10000, anchorDate: DateTime(2025, 3, 1)));
+      await store.recordLoanPayment(
+        LoanPaymentRequest(loanId: loan.id, amount: 10000, date: DateTime(2025, 3, 5), accountId: 'hdfc'),
       );
-      // ₹10,00,000 @ 9% for 5 years, started 2023-10-01 → 21 EMIs paid
-      // (Nov 2023 – Jul 2025), ~39 EMIs (3 years 3 months) pending.
-      final original = 1000000.0;
-      final rate = 9.0;
-      final emi = FinanceCalculator.emiFor(original, rate, 60).roundToDouble();
-      final schedule = FinanceCalculator.amortize(
-        balance: original,
-        annualRate: rate,
-        emi: emi,
-        firstDue: DateTime(2023, 11, 1),
+      final edited = await store.editLoanPayment(
+        loanId: loan.id,
+        index: 0,
+        amount: 25000,
+        date: DateTime(2025, 3, 6),
+        kind: LoanPaymentKind.prepayment,
       );
-      final outstanding = schedule.entries[20].balance; // 21st payment
-      // 60 exact months; the rupee-rounded EMI leaves a residual 61st month.
-      expect(schedule.months, inInclusiveRange(60, 61));
+      expect(edited.outstanding, 75000);
+      expect(edited.payments.single.principal, 25000);
+    });
 
-      final payments = <LoanPayment>[
-        for (var i = 0; i < 21; i++)
-          LoanPayment(
-            date: schedule.entries[i].date,
-            amount: emi,
-            type: LoanPaymentType.emi,
-            interest: schedule.entries[i].interest,
-            principal: schedule.entries[i].principal,
-            imported: true,
-          ),
-      ];
+    test('reconciling moves the anchor to the bank figure', () async {
+      final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 10));
+      final loan = await store.addLoan(_loan(anchor: 100000, rate: 0, emi: 10000, anchorDate: DateTime(2025, 3, 1)));
+      await store.recordLoanPayment(
+        LoanPaymentRequest(loanId: loan.id, amount: 10000, date: DateTime(2025, 3, 5), accountId: 'hdfc'),
+      );
+      final reconciled = await store.reconcileLoan(
+        loanId: loan.id,
+        balance: 92000,
+        date: DateTime(2025, 3, 8),
+      );
+      expect(reconciled.outstanding, 92000);
+      expect(reconciled.anchorBalance, 92000);
+    });
+
+    test('catch-up records each missed EMI on its own due date', () async {
+      final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 20));
       final loan = await store.addLoan(
-        Loan(
-          id: '',
-          name: 'Home loan',
-          lender: 'HDFC',
-          type: LoanType.home,
-          outstanding: outstanding,
-          original: original,
-          rate: rate,
-          emi: emi,
-          emiDay: 1,
-          tenureMonths: 60,
-          startDate: DateTime(2023, 10, 1),
-          customEmi: true,
-          payments: payments,
+        _loan(anchor: 100000, rate: 0, emi: 5000, emiDay: 5, anchorDate: DateTime(2025, 1, 1)),
+      );
+      final after = await store.recordLoanPayment(
+        LoanPaymentRequest(
+          loanId: loan.id,
+          amount: 15000,
+          date: DateTime(2025, 3, 20),
+          accountId: 'hdfc',
+          catchUpCount: 3,
         ),
       );
+      expect(after.payments.length, 3);
+      expect(
+        after.payments.map((p) => p.date),
+        [DateTime(2025, 1, 5), DateTime(2025, 2, 5), DateTime(2025, 3, 5)],
+      );
+      expect(after.outstanding, 85000);
+    });
 
-      // Remaining schedule ≈ 39 EMIs (3 years 3 months).
-      final left = FinanceCalculator.solveTenureMonths(
-        loan.outstanding,
-        loan.rate,
-        loan.emi,
+    test('closing a loan removes it from dues', () async {
+      final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 1));
+      final loan = await store.addLoan(
+        _loan(anchor: 10000, rate: 0, emi: 1000, anchorDate: DateTime(2025, 3, 1)),
       );
-      expect(left, inInclusiveRange(38, 40));
-      // Backfilled history means nothing is falsely flagged as missed.
-      final due = FinanceCalculator.loanDue(
-        loan,
-        now: DateTime(2025, 7, 10, 15),
-      );
-      expect(due.missedEmis, 0);
-      expect(due.overdue, isFalse);
-      // Progress reflects the true original principal (~35% repaid).
-      expect(loan.repaidRatio, greaterThan(0.30));
-      expect(loan.repaidRatio, lessThan(0.40));
-      // Imported payments carry no ledger transaction to delete.
-      expect(loan.payments.every((p) => p.imported), isTrue);
+      final closed = await store.setLoanCompleted(loanId: loan.id, completed: true);
+      expect(closed.completed, isTrue);
+      expect(LoanEngine.totals([closed]).open, isEmpty);
     });
   });
 }

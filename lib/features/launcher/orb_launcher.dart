@@ -15,6 +15,7 @@ import '../../core/widgets/pressable.dart';
 import '../../data/models/account.dart';
 import '../../data/models/finance_snapshot.dart';
 import '../../data/services/finance_calculator.dart';
+import '../../data/services/loan_engine.dart';
 import '../insights/ask_spendwiser_sheet.dart';
 import '../shell/app_module.dart';
 import '../sms/sms_review_sheet.dart';
@@ -103,7 +104,7 @@ class _OrbLauncherState extends ConsumerState<OrbLauncher>
         (sub) => sub.active && sub.note != null,
       ),
       AppModule.debt => s.loans.any(
-        (l) => FinanceCalculator.loanDue(l).overdue,
+        (l) => LoanEngine.state(l).nextEmi?.overdue ?? false,
       ),
       _ => false,
     };
