@@ -100,11 +100,46 @@ class FirestoreUserProfileRepository {
     _defaultAccountId = asString(data['defaultAccountId']).isEmpty
         ? null
         : asString(data['defaultAccountId']);
+    _lastRemoteCategories = decodeCategoryNames(data);
+    _tags = decodeTags(data);
+    _tagIdToName = {for (final tag in _tags) tag.id: tag.name};
+    _tagNameToId = {for (final tag in _tags) tag.name: tag.id};
+    _settings = decode(data, exists: exists, fallbackName: _email ?? 'You');
+    _controller.add(_settings);
+  }
 
-    final mobilePrefs = asMap(data['mobilePrefs']);
+  /// Category names stored on the user document (colour overrides ignored).
+  static List<String> decodeCategoryNames(Map<String, dynamic> data) {
     final categories = asStringList(data['categories']);
-    final names = categories.isEmpty ? webDefaultCategories : categories;
-    _lastRemoteCategories = names;
+    return categories.isEmpty ? webDefaultCategories : categories;
+  }
+
+  /// Tags stored on the user document, dropping rows without an id.
+  static List<UserTag> decodeTags(Map<String, dynamic> data) {
+    final rawTags = (data['tags'] as List?) ?? const <dynamic>[];
+    return rawTags
+        .map((raw) {
+          final tag = asMap(raw);
+          return UserTag(
+            id: asString(tag['id']),
+            name: asString(tag['name']),
+            color: asString(tag['color'], 'blue'),
+          );
+        })
+        .where((tag) => tag.id.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  /// Parses the user document's settings fields into [AppSettings].
+  ///
+  /// Pure so the save/load round-trip is unit-testable without Firestore.
+  static AppSettings decode(
+    Map<String, dynamic> data, {
+    required bool exists,
+    String fallbackName = 'You',
+  }) {
+    final mobilePrefs = asMap(data['mobilePrefs']);
+    final names = decodeCategoryNames(data);
 
     final colorOverrides = <String, Color>{};
     asMap(mobilePrefs['categoryColors']).forEach((key, value) {
@@ -116,21 +151,6 @@ class FirestoreUserProfileRepository {
       categoryMap[names[i]] = categoryColorFor(names[i], i, colorOverrides);
     }
 
-    final rawTags = (data['tags'] as List?) ?? const <dynamic>[];
-    _tags = rawTags
-        .map((raw) {
-          final tag = asMap(raw);
-          return UserTag(
-            id: asString(tag['id']),
-            name: asString(tag['name']),
-            color: asString(tag['color'], 'blue'),
-          );
-        })
-        .where((tag) => tag.id.isNotEmpty)
-        .toList(growable: false);
-    _tagIdToName = {for (final tag in _tags) tag.id: tag.name};
-    _tagNameToId = {for (final tag in _tags) tag.name: tag.id};
-
     final fontName = asString(mobilePrefs['font']);
     final font = AppFontMode.values.firstWhere(
       (mode) => mode.name == fontName,
@@ -140,7 +160,7 @@ class FirestoreUserProfileRepository {
         ? AppThemeMode.light
         : AppThemeMode.dark;
 
-    _settings = AppSettings(
+    return AppSettings(
       theme: theme,
       accent: AppColors.normalizeAccent(
         Color(asInt(mobilePrefs['accent'], AppColors.ac.toARGB32())),
@@ -155,7 +175,7 @@ class FirestoreUserProfileRepository {
         mobilePrefs['navbarRight'],
         defaultNavbarRight,
       ),
-      userName: asString(data['name'], _email ?? 'You'),
+      userName: asString(data['name'], fallbackName),
       hideBalances: asBool(mobilePrefs['hideBalances']),
       haptics: asBool(mobilePrefs['haptics'], true),
       budgetAlerts: asBool(mobilePrefs['budgetAlerts'], true),
@@ -186,11 +206,13 @@ class FirestoreUserProfileRepository {
       ),
       aiApiKey: asString(mobilePrefs['aiApiKey']),
       aiModel: asString(mobilePrefs['aiModel']),
+      excludedBalanceAccountIds: asStringList(
+        mobilePrefs['excludedBalanceAccountIds'],
+      ),
     );
-    _controller.add(_settings);
   }
 
-  List<HomeWidget> _homeWidgets(dynamic raw, List<HomeWidget> fallback) {
+  static List<HomeWidget> _homeWidgets(dynamic raw, List<HomeWidget> fallback) {
     final list = asStringList(raw);
     if (list.isEmpty) return List.of(fallback);
     return list
@@ -204,7 +226,7 @@ class FirestoreUserProfileRepository {
         .toList();
   }
 
-  List<AppModule> _navbarModules(dynamic raw, List<AppModule> fallback) {
+  static List<AppModule> _navbarModules(dynamic raw, List<AppModule> fallback) {
     final list = asStringList(raw);
     if (list.isEmpty) return List.of(fallback);
     final parsed = <AppModule>[];
@@ -216,42 +238,51 @@ class FirestoreUserProfileRepository {
     return parsed.take(3).toList(growable: false);
   }
 
+  /// The user-document fields (minus `categories`, written only on change)
+  /// that persist [settings]. Every [AppSettings] field belongs in
+  /// `mobilePrefs` — [decode] reads exactly this shape back.
+  static Map<String, dynamic> encode(AppSettings settings, {String? name}) => {
+    'name': ?name,
+    'themePreference': settings.isDark ? 'dark' : 'light',
+    'mobilePrefs': {
+      'font': settings.font.name,
+      'navigation': settings.navigation.name,
+      'navbarLeft': settings.navbarLeft.map((m) => m.id).toList(),
+      'navbarRight': settings.navbarRight.map((m) => m.id).toList(),
+      'accent': settings.accent.toARGB32(),
+      'hideBalances': settings.hideBalances,
+      'haptics': settings.haptics,
+      'budgetAlerts': settings.budgetAlerts,
+      'onboardingSeen': settings.onboardingSeen,
+      'roundUps': settings.roundUps,
+      'monthStart': settings.monthStart,
+      'homeWidgets': settings.homeWidgets.map((w) => w.name).toList(),
+      'hiddenWidgets': settings.hiddenWidgets.map((w) => w.name).toList(),
+      'billReminders': settings.billReminders,
+      'dailyReminder': settings.dailyReminder,
+      'weeklyDigest': settings.weeklyDigest,
+      'smsCaptureEnabled': settings.smsCaptureEnabled,
+      'reminderHour': settings.reminderHour,
+      'reminderMinute': settings.reminderMinute,
+      'categoryColors': settings.categories.map(
+        (key, value) => MapEntry(key, value.toARGB32()),
+      ),
+      'aiProvider': settings.aiProvider.name,
+      'aiApiKey': settings.aiApiKey,
+      'aiModel': settings.aiModel,
+      'excludedBalanceAccountIds': settings.excludedBalanceAccountIds,
+    },
+  };
+
   Future<void> save(AppSettings settings) async {
     final categories = settings.categories.keys.toList();
     final categoriesChanged = !listEquals(categories, _lastRemoteCategories);
     _lastRemoteCategories = categories;
     _settings = settings;
+    final payload = encode(settings, name: settings.userName);
     await refs.user.update({
-      'name': settings.userName,
-      'themePreference': settings.isDark ? 'dark' : 'light',
       if (categoriesChanged) 'categories': categories,
-      'mobilePrefs': {
-        'font': settings.font.name,
-        'navigation': settings.navigation.name,
-        'navbarLeft': settings.navbarLeft.map((m) => m.id).toList(),
-        'navbarRight': settings.navbarRight.map((m) => m.id).toList(),
-        'accent': settings.accent.toARGB32(),
-        'hideBalances': settings.hideBalances,
-        'haptics': settings.haptics,
-        'budgetAlerts': settings.budgetAlerts,
-        'onboardingSeen': settings.onboardingSeen,
-        'roundUps': settings.roundUps,
-        'monthStart': settings.monthStart,
-        'homeWidgets': settings.homeWidgets.map((w) => w.name).toList(),
-        'hiddenWidgets': settings.hiddenWidgets.map((w) => w.name).toList(),
-        'billReminders': settings.billReminders,
-        'dailyReminder': settings.dailyReminder,
-        'weeklyDigest': settings.weeklyDigest,
-        'smsCaptureEnabled': settings.smsCaptureEnabled,
-        'reminderHour': settings.reminderHour,
-        'reminderMinute': settings.reminderMinute,
-        'categoryColors': settings.categories.map(
-          (key, value) => MapEntry(key, value.toARGB32()),
-        ),
-        'aiProvider': settings.aiProvider.name,
-        'aiApiKey': settings.aiApiKey,
-        'aiModel': settings.aiModel,
-      },
+      ...payload,
     });
   }
 
