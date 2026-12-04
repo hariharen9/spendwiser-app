@@ -9,6 +9,7 @@ import '../models/finance_snapshot.dart';
 import '../models/loan.dart';
 import '../models/subscription.dart';
 import '../models/transaction.dart';
+import 'card_engine.dart';
 import 'loan_engine.dart';
 
 enum PayoffStrategy { avalanche, snowball }
@@ -156,61 +157,11 @@ abstract final class FinanceCalculator {
     List<Transaction> transactions, {
     DateTime? now,
   }) {
-    final today = todayFrom(now);
-    final cardTx = transactions.where((t) => t.cardId == card.id).toList();
-    final sd = card.statementDay;
-    final dd = card.dueDay;
-
-    var latestEnd = DateTime(today.year, today.month, sd);
-    if (latestEnd.isAfter(today)) {
-      latestEnd = DateTime(today.year, today.month - 1, sd);
-    }
-
-    final statements = <CardStatement>[];
-    for (var n = 0; n < 7; n++) {
-      final end = DateTime(latestEnd.year, latestEnd.month - n, sd);
-      final start = DateTime(end.year, end.month - 1, sd + 1);
-      final due = dd > sd
-          ? DateTime(end.year, end.month, dd)
-          : DateTime(end.year, end.month + 1, dd);
-      final endExclusive = end.add(const Duration(days: 1));
-
-      var amount = 0.0;
-      for (final t in cardTx) {
-        if (!t.date.isBefore(start) && t.date.isBefore(endExclusive)) {
-          amount -= t.amount;
-        }
-      }
-      var paid = 0.0;
-      for (final p in card.payments) {
-        if (p.statementEnd != null &&
-            dateOnly(p.statementEnd!).isAtSameMomentAs(end)) {
-          paid += p.amount;
-        }
-      }
-      final remaining = math.max(0.0, amount - paid);
-      final status = amount <= 0
-          ? StatementStatus.nil
-          : remaining <= 0
-          ? StatementStatus.paid
-          : due.isBefore(today)
-          ? StatementStatus.overdue
-          : StatementStatus.due;
-
-      statements.add(
-        CardStatement(
-          index: n,
-          start: start,
-          end: end,
-          dueDate: due,
-          amount: amount,
-          paid: paid,
-          remaining: remaining,
-          status: status,
-        ),
-      );
-    }
-    return statements;
+    final s = CardEngine.state(card, transactions, now: now);
+    return [
+      for (var i = 0; i < s.statements.length; i++)
+        s.statements[i].toStatement(i),
+    ];
   }
 
   static CardCycle buildOpenCycle(
@@ -218,83 +169,22 @@ abstract final class FinanceCalculator {
     List<Transaction> transactions, {
     DateTime? now,
   }) {
-    final today = todayFrom(now);
-    var latestEnd = DateTime(today.year, today.month, card.statementDay);
-    if (latestEnd.isAfter(today)) {
-      latestEnd = DateTime(today.year, today.month - 1, card.statementDay);
-    }
-    final start = DateTime(
-      latestEnd.year,
-      latestEnd.month,
-      card.statementDay + 1,
-    );
-    final end = DateTime(
-      latestEnd.year,
-      latestEnd.month + 1,
-      card.statementDay,
-    );
-    final endExclusive = end.add(const Duration(days: 1));
-    var amount = 0.0;
-    for (final t in transactions.where((t) => t.cardId == card.id)) {
-      if (!t.date.isBefore(start) && t.date.isBefore(endExclusive)) {
-        amount -= t.amount;
-      }
-    }
-    final daysLeft = math.max(0, end.difference(today).inDays);
+    final open = CardEngine.state(card, transactions, now: now).openCycle;
     return CardCycle(
-      start: start,
-      end: end,
-      amount: amount,
-      daysLeft: daysLeft,
+      start: open.start,
+      end: open.end,
+      amount: open.charged,
+      daysLeft: math.max(0, open.daysUntilClose),
     );
   }
 
-  /// Recomputes every derived card field in place, like the prototype's
-  /// `recalc()` function.
+  /// Recomputes every derived card field in place through [CardEngine].
   static void recalcCard(
     CreditCard card,
     List<Transaction> transactions, {
     DateTime? now,
   }) {
-    final cardTx = transactions.where((t) => t.cardId == card.id).toList();
-    card.payments = card.payments;
-    card.statements = buildStatements(card, transactions, now: now);
-    card.openCycle = buildOpenCycle(card, transactions, now: now);
-
-    var charges = 0.0;
-    var spend = 0.0;
-    for (final t in cardTx) {
-      charges -= t.amount;
-      if (t.amount < 0) spend -= t.amount;
-    }
-    final paid = card.payments.fold(0.0, (sum, p) => sum + p.amount);
-    card.outstanding = math.max(
-      0,
-      (card.openingOutstanding + charges - paid).roundToDouble(),
-    );
-    card.rewardPoints = (spend / 100).floor();
-
-    final unpaid = card.statements.where((s) => s.remaining > 0).toList();
-    if (unpaid.isEmpty) {
-      card.due = null;
-      card.minimumDue = 0;
-      card.dueLabel = '—';
-    } else {
-      final oldest = unpaid.last;
-      final total = unpaid.fold(0.0, (sum, s) => sum + s.remaining);
-      card.due = CardDue(
-        amount: total,
-        days: oldest.dueDate.difference(todayFrom(now)).inDays,
-        status: oldest.status,
-        dueDate: oldest.dueDate,
-      );
-      card.minimumDue = math
-          .max(50.0, (oldest.remaining * 0.05 / 10).round() * 10.0)
-          .toDouble();
-      card.dueLabel =
-          '${weekdayShortSun[oldest.dueDate.weekday % 7]} ${oldest.dueDate.day} ${monthShort[oldest.dueDate.month - 1]}';
-    }
-    card.cycleLeftDays = card.openCycle?.daysLeft ?? 0;
+    CardEngine.applyTo(card, transactions, now: now);
   }
 
   static CardDue? earliestCardDue(FinanceSnapshot snapshot) {

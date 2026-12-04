@@ -25,6 +25,7 @@ import '../repositories/i_shortcut_repository.dart';
 import '../repositories/i_split_repository.dart';
 import '../repositories/i_subscription_repository.dart';
 import '../repositories/i_transaction_repository.dart';
+import '../services/card_engine.dart';
 import '../services/finance_calculator.dart';
 import '../services/loan_engine.dart';
 
@@ -497,7 +498,6 @@ class MockFinanceStore
   }
 
   void _seedCardsTransactions(DateTime now) {
-    final today = todayFrom(now);
 
     // Assign some spends to cards using the prototype's day-parity rule.
     for (final t in _transactions) {
@@ -521,36 +521,58 @@ class MockFinanceStore
       }
     }
 
-    // Generate the historical statement payments exactly like `seedCards`.
-    for (final card in _cards) {
-      card.payments = [];
+    // Cards are anchored at the reference "current outstanding" as of now;
+    // older statements are marked paid so their history is consistent with
+    // that opening balance (any residual is the still-unbilled spend).
+    const anchored = <String, double>{
+      'card-icici': 14170,
+      'card-axis': 11490,
+    };
+    final anchorDate = DateTime(now.year, now.month, now.day);
+    for (var i = 0; i < _cards.length; i++) {
+      final card = _cards[i];
+      final opening = anchored[card.id];
+      if (opening == null) continue;
+      final rebuilt = CreditCard(
+        id: card.id,
+        name: card.name,
+        cardHolder: card.cardHolder,
+        gradient: card.gradient,
+        last4: card.last4,
+        limit: card.limit,
+        statementDay: card.statementDay,
+        dueDay: card.dueDay,
+        payments: [],
+        openingOutstanding: opening,
+        openingDate: anchorDate,
+      );
+      _cards[i] = rebuilt;
+
       final statements = FinanceCalculator.buildStatements(
-        card,
+        rebuilt,
         _transactions,
         now: now,
       );
-      for (final statement in statements) {
-        if (statement.amount > 0 && statement.dueDate.isBefore(today)) {
-          final paidAt = statement.dueDate.subtract(const Duration(days: 2));
-          card.payments.add(
-            CardPayment(
-              date: paidAt,
-              amount: statement.amount,
-              statementEnd: statement.end,
-              accountId: 'hdfc',
-            ),
-          );
-          _transactions.add(
-            Transaction(
-              id: 'tx-${_txCounter++}',
-              merchant: 'Card payment · ${card.name}',
-              category: 'Transfer',
-              amount: -statement.amount,
-              date: paidAt,
-              accountId: 'hdfc',
-            ),
-          );
-        }
+      // Everything billed up to today must add up to the opening balance
+      // (the past was already settled). Whatever is above it was already
+      // paid; anything below is still unbilled this cycle.
+      final past = statements
+          .where((s) => s.end.isBefore(DateTime(now.year, now.month, now.day)))
+          .toList();
+      var billed = past.fold<double>(0, (sum, s) => sum + s.amount);
+      for (final statement in past) {
+        if (billed <= opening) break;
+        final pay = math.min(statement.amount, billed - opening);
+        if (pay <= 0) continue;
+        rebuilt.payments.add(
+          CardPayment(
+            date: statement.dueDate.subtract(const Duration(days: 2)),
+            amount: pay,
+            statementEnd: statement.end,
+            accountId: 'hdfc',
+          ),
+        );
+        billed -= pay;
       }
     }
   }
@@ -892,6 +914,7 @@ class MockFinanceStore
     return CreditCard(
       id: card.id,
       name: card.name,
+      cardHolder: card.cardHolder,
       gradient: card.gradient,
       last4: card.last4,
       limit: card.limit,
@@ -910,6 +933,9 @@ class MockFinanceStore
       due: card.due,
       dueLabel: card.dueLabel,
       cycleLeftDays: card.cycleLeftDays,
+      openingOutstanding: card.openingOutstanding,
+      rewardRate: card.rewardRate,
+      openingDate: card.openingDate,
     );
   }
 
@@ -1110,6 +1136,8 @@ class MockFinanceStore
     required int statementDay,
     required int dueDay,
     String cardHolder = '',
+    double openingOutstanding = 0,
+    int rewardRate = 0,
   }) async {
     final card = CreditCard(
       id: 'card-${_idCounter++}',
@@ -1121,10 +1149,13 @@ class MockFinanceStore
       statementDay: statementDay.clamp(1, 28),
       dueDay: dueDay.clamp(1, 28),
       payments: [],
+      openingOutstanding: math.max(0, openingOutstanding),
+      rewardRate: rewardRate,
+      openingDate: todayFrom(_now ?? DateTime.now()),
     );
     _cards.add(card);
     _commit();
-    return card;
+    return _cloneCard(card);
   }
 
   @override
@@ -1136,62 +1167,140 @@ class MockFinanceStore
   }
 
   @override
-  Future<void> removeCard(String cardId) async {
+  Future<void> removeCard(String cardId, {bool keepTransactions = true}) async {
     _cards.removeWhere((c) => c.id == cardId);
+    final removed = <int>[];
     for (var i = 0; i < _transactions.length; i++) {
-      if (_transactions[i].cardId == cardId) {
-        _transactions[i] = _transactions[i].copyWith(clearCard: true);
+      final t = _transactions[i];
+      if (t.cardId != cardId) continue;
+      if (keepTransactions) {
+        _transactions[i] = t.copyWith(clearCard: true);
+      } else {
+        removed.add(i);
       }
+    }
+    for (final i in removed.reversed) {
+      final tx = _transactions.removeAt(i);
+      _applyAccountDelta(tx, -1);
     }
     _commit();
   }
 
+  CreditCard? _cardById(String cardId) =>
+      _cards.where((c) => c.id == cardId).firstOrNullX;
+
   @override
-  Future<void> payCardBill({
-    required String cardId,
-    required double amount,
-    required String accountId,
-  }) async {
-    final card = _cards.where((c) => c.id == cardId).firstOrNullX;
-    if (card == null || amount <= 0) return;
-    final payable = math.min(amount, card.outstanding);
-    var rest = payable;
-    final unpaid = card.statements
-        .where((s) => s.remaining > 0)
-        .toList()
-        .reversed;
-    for (final statement in unpaid) {
-      if (rest <= 0) break;
-      final portion = math.min(rest, statement.remaining);
+  Future<CreditCard> payCardBill(CardPaymentRequest request) async {
+    final card = _cardById(request.cardId);
+    if (card == null || request.amount <= 0) {
+      return card == null ? _cloneCard(_blankCard()) : _cloneCard(card);
+    }
+    final date = request.date ?? DateTime.now();
+    // Compute the plan against the card as it is *now* (with this charge
+    // history), not the possibly stale snapshot handed in.
+    final payable = math.min(request.amount, card.outstanding);
+    final plan = CardEngine.planPayment(
+      card,
+      _transactions,
+      request.amount,
+      now: date,
+      toward: request.toward,
+    );
+    for (final part in plan) {
       card.payments.add(
         CardPayment(
-          date: DateTime.now(),
-          amount: portion,
-          statementEnd: statement.end,
-          accountId: accountId,
+          date: date,
+          amount: part.amount,
+          accountId: request.accountId,
+          // A 1970 sentinel means "not tied to a statement".
+          statementEnd: part.end.year == 1970 ? null : part.end,
         ),
       );
-      rest -= portion;
     }
-    if (rest > 0) {
-      card.payments.add(
-        CardPayment(date: DateTime.now(), amount: rest, accountId: accountId),
-      );
+    final tx = Transaction(
+      id: 'tx-${_txCounter++}',
+      merchant: 'Card payment · ${card.name}',
+      category: 'Transfer',
+      amount: -payable,
+      date: date,
+      addedAt: DateTime.now(),
+      accountId: request.accountId,
+    );
+    _transactions.add(tx);
+    _applyAccountDelta(tx, 1);
+    _commit();
+    return _cloneCard(card);
+  }
+
+  @override
+  Future<CreditCard> editCardPayment({
+    required String cardId,
+    required int index,
+    required double amount,
+    required DateTime date,
+    required String accountId,
+  }) async {
+    final card = _cardById(cardId);
+    if (card == null) return _cloneCard(_blankCard());
+    if (index < 0 || index >= card.payments.length) return _cloneCard(card);
+    final old = card.payments[index];
+    // Remove the old funding transaction (matched by amount, date, account).
+    final txIndex = _transactions.indexWhere(
+      (t) =>
+          t.category == 'Transfer' &&
+          t.amount == -old.amount &&
+          dateOnly(t.date).isAtSameMomentAs(dateOnly(old.date)) &&
+          (t.accountId ?? '') == old.accountId &&
+          t.merchant == 'Card payment · ${card.name}',
+    );
+    if (txIndex >= 0) {
+      final tx = _transactions.removeAt(txIndex);
+      _applyAccountDelta(tx, -1);
     }
-    _transactions.add(
-      Transaction(
-        id: 'tx-${_txCounter++}',
-        merchant: 'Card payment · ${card.name}',
-        category: 'Transfer',
-        amount: -payable,
-        date: DateTime.now(),
-        addedAt: DateTime.now(),
+    card.payments.removeAt(index);
+    _commit();
+    return payCardBill(
+      CardPaymentRequest(
+        cardId: cardId,
+        amount: amount,
         accountId: accountId,
+        date: date,
+        toward: old.statementEnd,
       ),
     );
-    _applyAccountDelta(_transactions.last, 1);
-    _commit();
   }
+
+  @override
+  Future<CreditCard> deleteCardPayment(String cardId, int index) async {
+    final card = _cardById(cardId);
+    if (card == null) return _cloneCard(_blankCard());
+    if (index < 0 || index >= card.payments.length) return _cloneCard(card);
+    final old = card.payments.removeAt(index);
+    final txIndex = _transactions.indexWhere(
+      (t) =>
+          t.category == 'Transfer' &&
+          t.amount == -old.amount &&
+          dateOnly(t.date).isAtSameMomentAs(dateOnly(old.date)) &&
+          (t.accountId ?? '') == old.accountId &&
+          t.merchant == 'Card payment · ${card.name}',
+    );
+    if (txIndex >= 0) {
+      final tx = _transactions.removeAt(txIndex);
+      _applyAccountDelta(tx, -1);
+    }
+    _commit();
+    return _cloneCard(card);
+  }
+
+  CreditCard _blankCard() => CreditCard(
+    id: '',
+    name: '',
+    gradient: const [],
+    last4: '',
+    limit: 0,
+    statementDay: 1,
+    dueDay: 1,
+  );
 
   // -------------------------------------------------------------- loans ---
 

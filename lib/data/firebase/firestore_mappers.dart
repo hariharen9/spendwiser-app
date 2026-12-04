@@ -148,6 +148,12 @@ CreditCard creditCardFromDoc(
               date: parseFirestoreDate(payment['date']) ?? now,
               amount: asDouble(payment['amount']).abs(),
               accountId: asString(payment['accountId']),
+              // The statement this payment settles. Without it a cloud card
+              // would never mark a statement paid; older documents simply
+              // leave it null and the engine applies the payment oldest-first.
+              statementEnd: parseFirestoreDate(
+                payment['mobileStatementEnd'],
+              ),
             ),
           )
           .toList()
@@ -164,6 +170,8 @@ CreditCard creditCardFromDoc(
     dueDay: asInt(data['paymentDueDate'], 1).clamp(1, 31),
     payments: payments,
     openingOutstanding: asDouble(data['openingOutstanding']),
+    rewardRate: asInt(data['mobileRewardRate']),
+    openingDate: parseFirestoreDate(data['mobileOpeningDate']),
   );
 }
 

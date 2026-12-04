@@ -23,6 +23,7 @@ import '../repositories/i_shortcut_repository.dart';
 import '../repositories/i_split_repository.dart';
 import '../repositories/i_subscription_repository.dart';
 import '../repositories/i_transaction_repository.dart';
+import '../services/card_engine.dart';
 import '../services/finance_calculator.dart';
 import '../services/loan_engine.dart';
 import 'demo_data_seeder.dart';
@@ -498,9 +499,6 @@ class FirestoreFinanceStore
     return _accountDocs.keys.isEmpty ? null : _accountDocs.keys.first;
   }
 
-  String _cardName(String cardId) =>
-      asString(_accountDocs[cardId]?['name'], 'Card');
-
   Future<Map<String, String>> _tagIds(List<String> names) =>
       profile.ensureTagIds(names);
 
@@ -782,6 +780,8 @@ class FirestoreFinanceStore
     required int statementDay,
     required int dueDay,
     String cardHolder = '',
+    double openingOutstanding = 0,
+    int rewardRate = 0,
   }) async {
     final payload = {
       'name': name,
@@ -793,6 +793,9 @@ class FirestoreFinanceStore
       'network': 'other',
       'statementDate': statementDay,
       'paymentDueDate': dueDay,
+      'openingOutstanding': openingOutstanding,
+      'mobileRewardRate': rewardRate,
+      'mobileOpeningDate': nowIso(),
       'isMock': false,
     };
     final ref = await refs.accounts.add(payload);
@@ -805,6 +808,9 @@ class FirestoreFinanceStore
       limit: limit,
       statementDay: statementDay,
       dueDay: dueDay,
+      openingOutstanding: openingOutstanding,
+      rewardRate: rewardRate,
+      openingDate: DateTime.now(),
     );
   }
 
@@ -819,6 +825,8 @@ class FirestoreFinanceStore
         'last4Digits': card.last4,
         'statementDate': card.statementDay,
         'paymentDueDate': card.dueDay,
+        'openingOutstanding': card.openingOutstanding,
+        'mobileRewardRate': card.rewardRate,
       });
     } catch (error) {
       _error('Could not update card: $error');
@@ -826,8 +834,29 @@ class FirestoreFinanceStore
   }
 
   @override
-  Future<void> removeCard(String cardId) async {
+  Future<void> removeCard(String cardId, {bool keepTransactions = true}) async {
     try {
+      final charges = _transactionDocs.entries
+          .where((entry) => asString(entry.value['accountId']) == cardId)
+          .toList();
+      if (keepTransactions) {
+        final batch = refs.db.batch();
+        for (final entry in charges) {
+          batch.update(refs.transactions.doc(entry.key), {
+            'accountId': FieldValue.delete(),
+            'mobileDetachedCard': cardId,
+          });
+        }
+        await batch.commit();
+      } else {
+        final batch = refs.db.batch();
+        for (final entry in charges) {
+          batch.delete(refs.transactions.doc(entry.key));
+        }
+        await batch.commit();
+      }
+      // Do not delete the card's payment transactions — those are real money
+      // moving out of a bank account and must stay in the ledger.
       await refs.accounts.doc(cardId).delete();
     } catch (error) {
       _error('Could not remove card: $error');
@@ -835,26 +864,138 @@ class FirestoreFinanceStore
   }
 
   @override
-  Future<void> payCardBill({
-    required String cardId,
-    required double amount,
-    required String accountId,
-  }) async {
+  Future<CreditCard> payCardBill(CardPaymentRequest request) async {
+    final card = _snapshot.cardById(request.cardId);
+    if (card == null) throw StateError('Card not found');
     try {
-      await refs.transactions.add({
-        'name': 'Credit Card Payment - ${_cardName(cardId)}',
-        'amount': -amount.abs(),
-        'date': firestoreDate(DateTime.now()),
-        'category': 'Payment',
-        'type': 'expense',
-        'accountId': accountId,
-        'creditCardPaymentId': cardId,
-        'comments': 'Payment to ${_cardName(cardId)}',
-        'createdAt': nowIso(),
-        'isMock': false,
-      });
+      final date = request.date ?? DateTime.now();
+      final plan = CardEngine.planPayment(
+        card,
+        _snapshot.transactions,
+        request.amount,
+        now: date,
+        toward: request.toward,
+      );
+      final batch = refs.db.batch();
+      for (final part in plan) {
+        final doc = refs.transactions.doc();
+        batch.set(doc, {
+          'name': 'Credit Card Payment - ${card.name}',
+          'amount': -part.amount,
+          'date': firestoreDate(date),
+          'category': 'Payment',
+          'type': 'expense',
+          'accountId': request.accountId,
+          'creditCardPaymentId': card.id,
+          'comments': 'Payment to ${card.name}',
+          if (part.end.year != 1970)
+            'mobileStatementEnd': firestoreDate(part.end),
+          'createdAt': nowIso(),
+          'isMock': false,
+        });
+      }
+      // The ledger should net to −payable when overpaying; the plan's parts
+      // add up to the same amount, so this extra row only exists for the part
+      // above the outstanding balance.
+      final planned = plan.fold<double>(0, (s, p) => s + p.amount);
+      if (planned < request.amount) {
+        final doc = refs.transactions.doc();
+        batch.set(doc, {
+          'name': 'Credit Card Payment - ${card.name}',
+          'amount': -(request.amount - planned),
+          'date': firestoreDate(date),
+          'category': 'Payment',
+          'type': 'expense',
+          'accountId': request.accountId,
+          'creditCardPaymentId': card.id,
+          'comments': 'Credit to ${card.name}',
+          'createdAt': nowIso(),
+          'isMock': false,
+        });
+      }
+      await batch.commit();
+      return card;
     } catch (error) {
       _error('Could not pay card: $error');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<CreditCard> editCardPayment({
+    required String cardId,
+    required int index,
+    required double amount,
+    required DateTime date,
+    required String accountId,
+  }) async {
+    final card = _snapshot.cardById(cardId);
+    if (card == null) throw StateError('Card not found');
+    if (index < 0 || index >= card.payments.length) return card;
+    final old = card.payments[index];
+    final paymentDocs =
+        _transactionDocs.entries
+            .where(
+              (e) =>
+                  asString(e.value['creditCardPaymentId']) == cardId &&
+                  asDouble(e.value['amount']).abs() == old.amount &&
+                  (parseFirestoreDate(e.value['date']) ?? DateTime(2000)).year ==
+                      old.date.year &&
+                  (parseFirestoreDate(e.value['date']) ?? DateTime(2000)).month ==
+                      old.date.month &&
+                  (parseFirestoreDate(e.value['date']) ?? DateTime(2000)).day ==
+                      old.date.day,
+            )
+            .toList();
+    try {
+      final batch = refs.db.batch();
+      for (final entry in paymentDocs) {
+        batch.delete(refs.transactions.doc(entry.key));
+      }
+      await batch.commit();
+      final updated = await payCardBill(
+        CardPaymentRequest(
+          cardId: cardId,
+          amount: amount,
+          accountId: accountId,
+          date: date,
+          toward: old.statementEnd,
+        ),
+      );
+      return updated;
+    } catch (error) {
+      _error('Could not edit card payment: $error');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<CreditCard> deleteCardPayment(String cardId, int index) async {
+    final card = _snapshot.cardById(cardId);
+    if (card == null) throw StateError('Card not found');
+    if (index < 0 || index >= card.payments.length) return card;
+    final old = card.payments[index];
+    try {
+      final batch = refs.db.batch();
+      for (final entry in _transactionDocs.entries) {
+        final d = entry.value;
+        if (asString(d['creditCardPaymentId']) != cardId) continue;
+        if (asDouble(d['amount']).abs() != old.amount) continue;
+        final dt = parseFirestoreDate(d['date']) ?? DateTime(2000);
+        if (dt.year != old.date.year ||
+            dt.month != old.date.month ||
+            dt.day != old.date.day) {
+          continue;
+        }
+        if (asString(d['accountId']) != old.accountId) continue;
+        batch.delete(refs.transactions.doc(entry.key));
+        break;
+      }
+      await batch.commit();
+      return card;
+    } catch (error) {
+      _error('Could not delete card payment: $error');
+      rethrow;
     }
   }
 

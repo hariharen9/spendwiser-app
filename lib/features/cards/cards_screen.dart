@@ -19,8 +19,10 @@ import '../../core/widgets/transaction_row.dart';
 import '../../data/models/credit_card.dart';
 import '../../data/models/finance_snapshot.dart';
 import '../../data/models/transaction.dart';
+import '../../data/services/card_engine.dart';
 import '../transactions/add_transaction_sheet.dart';
 import 'card_sheets.dart';
+import 'card_extra_sheets.dart';
 import 'widgets/credit_card_face.dart';
 import '../../core/widgets/segmented_control.dart';
 
@@ -60,6 +62,7 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
     }
     final selected = _selected.clamp(0, snapshot.cards.length - 1);
     final card = snapshot.cards[selected];
+    final state = CardEngine.state(card, snapshot.transactions);
 
     return ScreenScroll(
       children: [
@@ -113,17 +116,23 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
         switch (_tab) {
           _CardTab.overview => _Overview(
             card: card,
+            state: state,
             snapshot: snapshot,
             onPay: () => showPayCardSheet(context, card.id),
             onEmi: () => showEmiSheet(context, card.id),
             onManage: () => showManageCardSheet(context, card.id),
-            onStatement: () =>
-                showStatementDetailSheet(context, card.id, statementIndex: 0),
+            onPayments: () => showCardPaymentsSheet(context, card.id),
+            onStatement: () => showStatementDetailSheet(
+              context,
+              card.id,
+              statementIndex: 0,
+            ),
             onOpenCycle: () =>
                 showStatementDetailSheet(context, card.id, openCycle: true),
           ),
           _CardTab.statements => _Statements(
             card: card,
+            state: state,
             snapshot: snapshot,
             onOpen: (index) => showStatementDetailSheet(
               context,
@@ -132,6 +141,7 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
             ),
             onOpenCycle: () =>
                 showStatementDetailSheet(context, card.id, openCycle: true),
+            onPayments: () => showCardPaymentsSheet(context, card.id),
           ),
           _CardTab.transactions => _Transactions(
             card: card,
@@ -181,19 +191,23 @@ class _AddCardTile extends StatelessWidget {
 class _Overview extends StatelessWidget {
   const _Overview({
     required this.card,
+    required this.state,
     required this.snapshot,
     required this.onPay,
     required this.onEmi,
     required this.onManage,
+    required this.onPayments,
     required this.onStatement,
     required this.onOpenCycle,
   });
 
   final CreditCard card;
+  final CardState state;
   final FinanceSnapshot snapshot;
   final VoidCallback onPay;
   final VoidCallback onEmi;
   final VoidCallback onManage;
+  final VoidCallback onPayments;
   final VoidCallback onStatement;
   final VoidCallback onOpenCycle;
 
@@ -201,6 +215,7 @@ class _Overview extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.spend;
     final due = card.due;
+    final totalDue = state.totalDue;
     final latest = card.statements.isNotEmpty ? card.statements.first : null;
     final cycle = card.openCycle;
     final cats = <String, double>{};
@@ -271,7 +286,7 @@ class _Overview extends StatelessWidget {
                       ],
                     ),
                     AnimatedAmount(
-                      value: due.amount,
+                      value: totalDue,
                       style: AppTypography.serif(
                         size: 46,
                         color: c.tx,
@@ -280,7 +295,8 @@ class _Overview extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'Minimum ${rupee(card.minimumDue)} · pay by ${card.dueLabel}',
+                      'Minimum ${rupee(card.minimumDue)} · pay by ${card.dueLabel}'
+                      '${state.overdueDue > 0 ? ' · ${rupee(state.overdueDue)} overdue' : ''}',
                       style: AppTypography.sans(size: 12, color: c.mu),
                     ),
                     const SizedBox(height: 14),
@@ -387,7 +403,9 @@ class _Overview extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'closes in ${cycle.daysLeft} days',
+                      cycle.daysLeft <= 0
+                          ? 'closing today'
+                          : 'closes in ${cycle.daysLeft} days',
                       style: AppTypography.sans(size: 12, color: c.mu),
                     ),
                   ],
@@ -483,11 +501,20 @@ class _Overview extends StatelessWidget {
                     KeyValueRow(
                       label: 'Outstanding',
                       value: MoneyText(
-                        rupee(card.outstanding),
+                        rupee(state.balance),
                         style: AppTypography.sans(size: 14, color: c.tx),
                       ),
                       padding: const EdgeInsets.symmetric(vertical: 8),
                     ),
+                    if (state.credit > 0)
+                      KeyValueRow(
+                        label: 'Credit balance',
+                        value: MoneyText(
+                          rupee(state.credit),
+                          style: AppTypography.sans(size: 14, color: c.ac),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                      ),
                     KeyValueRow(
                       label: 'Available',
                       value: MoneyText(
@@ -514,11 +541,20 @@ class _Overview extends StatelessWidget {
                 ),
                 padding: const EdgeInsets.only(bottom: 10),
               ),
+              if (state.rewardsPoints > 0 || card.rewardRate > 0)
+                KeyValueRow(
+                  label: 'Reward points',
+                  value: MoneyText(
+                    '${state.rewardsPoints} pts',
+                    style: AppTypography.sans(size: 14, color: c.ac),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                ),
               KeyValueRow(
-                label: 'Reward points',
-                value: MoneyText(
-                  '${card.rewardPoints} ≈ ${rupee(card.rewardPoints / 4)}',
-                  style: AppTypography.sans(size: 14, color: c.ac),
+                label: 'Payments',
+                value: Text(
+                  'View history →',
+                  style: AppTypography.sans(size: 12, color: c.ac),
                 ),
                 padding: const EdgeInsets.only(top: 10),
                 border: false,
@@ -530,6 +566,7 @@ class _Overview extends StatelessWidget {
           label: '+ Add transaction on this card',
           onTap: () => showAddTransactionSheet(context, cardId: card.id),
         ),
+        AppButton(label: 'Payments & history', onTap: onPayments),
         AppButton(label: 'Manage card', onTap: onManage),
       ],
     );
@@ -539,15 +576,19 @@ class _Overview extends StatelessWidget {
 class _Statements extends StatelessWidget {
   const _Statements({
     required this.card,
+    required this.state,
     required this.snapshot,
     required this.onOpen,
     required this.onOpenCycle,
+    required this.onPayments,
   });
 
   final CreditCard card;
+  final CardState state;
   final FinanceSnapshot snapshot;
   final ValueChanged<int> onOpen;
   final VoidCallback onOpenCycle;
+  final VoidCallback onPayments;
 
   @override
   Widget build(BuildContext context) {
@@ -556,6 +597,7 @@ class _Statements extends StatelessWidget {
     final billed = listed.fold<double>(0, (sum, s) => sum + s.amount);
     final paid = listed.where((s) => s.status == StatementStatus.paid).length;
     final open = card.openCycle;
+    final overdue = state.overdueDue;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -564,7 +606,7 @@ class _Statements extends StatelessWidget {
           children: [
             Expanded(
               child: MetricTile(
-                label: 'Billed · 6 mo',
+                label: 'Billed',
                 amount: billed,
                 formatter: compactINR,
               ),
@@ -572,9 +614,10 @@ class _Statements extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: MetricTile(
-                label: 'Avg / month',
-                amount: listed.isEmpty ? 0 : billed / listed.length,
+                label: 'Unpaid',
+                amount: state.totalDue,
                 formatter: compactINR,
+                valueColor: overdue > 0 ? c.co : null,
               ),
             ),
             const SizedBox(width: 8),
@@ -634,15 +677,26 @@ class _Statements extends StatelessWidget {
         AppCard(
           child: Column(
             children: [
-              for (var i = 0; i < listed.length; i++)
-                _StatementRow(
-                  statement: listed[i],
-                  onTap: () => onOpen(listed[i].index),
-                  showDivider: i < listed.length - 1,
-                ),
+              if (listed.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'No statements yet.',
+                    style: AppTypography.sans(size: 13, color: c.mu),
+                  ),
+                )
+              else
+                for (var i = 0; i < listed.length; i++)
+                  _StatementRow(
+                    statement: listed[i],
+                    onTap: () => onOpen(listed[i].index),
+                    showDivider: i < listed.length - 1,
+                  ),
             ],
           ),
         ),
+        const SizedBox(height: 10),
+        AppButton(label: 'Payments & history', onTap: onPayments),
       ],
     );
   }

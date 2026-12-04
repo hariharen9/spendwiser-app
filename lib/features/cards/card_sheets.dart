@@ -8,54 +8,80 @@ import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/date_helpers.dart';
 import '../../core/widgets/app_bottom_sheet.dart';
 import '../../core/widgets/app_button.dart';
-import '../../core/widgets/app_card.dart';
 import '../../core/widgets/app_pill.dart';
 import '../../core/widgets/app_select.dart';
 import '../../core/widgets/app_icons.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/field_label.dart';
 import '../../core/widgets/premium_sheet.dart';
-import '../../core/widgets/segmented_control.dart';
 import '../../core/widgets/money_text.dart';
+import '../../core/widgets/pressable.dart';
 import '../../core/widgets/section_caption.dart';
 import '../../data/models/credit_card.dart';
-import '../../data/models/transaction.dart';
-import '../../data/services/finance_calculator.dart';
+import '../../data/models/finance_snapshot.dart';
+import '../../data/repositories/i_card_repository.dart';
+import '../../data/services/card_engine.dart';
+import '../debt/debt_widgets.dart';
+
+/// Full card figures for the selected card (engine-backed).
+CardState _cardState(FinanceSnapshot snapshot, String cardId) {
+  final card = snapshot.cardById(cardId)!;
+  return CardEngine.state(card, snapshot.transactions);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Pay a card
+// ═══════════════════════════════════════════════════════════════════════════
 
 Future<void> showPayCardSheet(
   BuildContext context,
   String cardId, {
   double? initialAmount,
+  DateTime? toward,
 }) {
   return showAppSheet<void>(
     context,
-    (_) => _PayCardSheet(cardId: cardId, initialAmount: initialAmount),
+    (_) => _PayCardSheet(
+      cardId: cardId,
+      initialAmount: initialAmount,
+      toward: toward,
+    ),
   );
 }
 
 class _PayCardSheet extends ConsumerStatefulWidget {
-  const _PayCardSheet({required this.cardId, this.initialAmount});
+  const _PayCardSheet({
+    required this.cardId,
+    this.initialAmount,
+    this.toward,
+  });
 
   final String cardId;
   final double? initialAmount;
+  final DateTime? toward;
 
   @override
   ConsumerState<_PayCardSheet> createState() => _PayCardSheetState();
 }
 
 class _PayCardSheetState extends ConsumerState<_PayCardSheet> {
-  double _amount = 0;
+  late final TextEditingController _input;
+  DateTime? _target;
   String? _accountId;
-  final _input = TextEditingController();
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     final snapshot = ref.read(financeSnapshotProvider);
-    final card = snapshot.cardById(widget.cardId);
-    _amount =
-        widget.initialAmount ?? card?.due?.amount ?? card?.outstanding ?? 0;
-    _accountId = snapshot.accounts.isEmpty ? null : snapshot.accounts.first.id;
+    final state = _cardState(snapshot, widget.cardId);
+    final next = state.nextPayment?.remaining ?? 0;
+    final initial = widget.initialAmount ??
+        ((next > 0) ? next : state.balance);
+    _input = TextEditingController(text: initial.round().toString());
+    _target = widget.toward;
+    final accounts = snapshot.accounts;
+    if (accounts.isNotEmpty) _accountId = accounts.first.id;
   }
 
   @override
@@ -64,23 +90,43 @@ class _PayCardSheetState extends ConsumerState<_PayCardSheet> {
     super.dispose();
   }
 
+  double get _amount => double.tryParse(_input.text) ?? 0;
+
   Future<void> _pay() async {
-    final snapshot = ref.read(financeSnapshotProvider);
-    final card = snapshot.cardById(widget.cardId);
-    if (card == null || _amount <= 0) {
+    if (_saving) return;
+    if (_amount <= 0) {
       ref.read(toastProvider.notifier).show('Enter an amount');
       return;
     }
-    await ref
-        .read(cardRepositoryProvider)
-        .payCardBill(
-          cardId: card.id,
-          amount: _amount,
-          accountId: _accountId ?? snapshot.accounts.first.id,
-        );
+    final snapshot = ref.read(financeSnapshotProvider);
+    final accountId = _accountId ?? snapshot.accounts.first.id;
+    _saving = true;
+    try {
+      await ref
+          .read(cardRepositoryProvider)
+          .payCardBill(
+            CardPaymentRequest(
+              cardId: widget.cardId,
+              amount: _amount,
+              accountId: accountId,
+              toward: _target,
+            ),
+          );
+    } catch (error) {
+      _saving = false;
+      ref
+          .read(toastProvider.notifier)
+          .show('Could not record the payment: ${_short(error)}');
+      return;
+    }
     if (!mounted) return;
     Navigator.of(context).pop();
     ref.read(toastProvider.notifier).show('Paid ${rupee(_amount)}');
+  }
+
+  String _short(Object error) {
+    final line = error.toString().replaceFirst('Exception: ', '').split('\n').first;
+    return line.length > 80 ? '${line.substring(0, 80)}…' : line;
   }
 
   @override
@@ -89,70 +135,82 @@ class _PayCardSheetState extends ConsumerState<_PayCardSheet> {
     final snapshot = ref.watch(financeSnapshotProvider);
     final card = snapshot.cardById(widget.cardId);
     if (card == null) return const SizedBox.shrink();
-    final due = card.due;
-    final statementAmount = due?.amount ?? card.outstanding;
-    final options = [
-      ('Statement', statementAmount),
-      ('Minimum', card.minimumDue),
-      ('All', card.outstanding),
-    ];
+    final state = _cardState(snapshot, widget.cardId);
+    final plan = CardEngine.planPayment(
+      card,
+      snapshot.transactions,
+      _amount,
+      toward: _target,
+    );
+    final settled = plan
+        .where((p) => p.end.year != 1970)
+        .fold<double>(0, (s, p) => s + p.amount);
+    final intoCredit = plan
+        .where((p) => p.end.year == 1970)
+        .fold<double>(0, (s, p) => s + p.amount);
+    final afterDue = (state.totalDue - settled).clamp(0.0, double.infinity);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Pay ${card.name}',
-          style: AppTypography.sans(size: 14, color: c.mu),
+        PremiumSheetHeader(
+          icon: 'cards',
+          title: 'Pay ${card.name}',
+          subtitle: state.totalDue > 0
+              ? '${rupee(state.totalDue)} due · min ${rupee(state.minimumDue)}'
+              : 'No statement due — any payment becomes credit',
+          accent: c.ac,
         ),
-        Text(
-          rupee(_amount),
-          style: AppTypography.serif(size: 50, color: c.tx, height: 1.1),
+        const SizedBox(height: 16),
+        _AmountCard(
+          controller: _input,
+          onChanged: () => setState(() {}),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final option in options)
-              if (option.$2 > 0)
-                AppPill(
-                  label: '${option.$1} ${rupee(option.$2)}',
-                  onTap: () {
-                    setState(() {
-                      _amount = option.$2;
-                      _input.clear();
-                    });
-                  },
-                ),
+            if (state.totalDue > 0)
+              _quick(
+                'Total due ${rupee(state.totalDue)}',
+                state.totalDue,
+                clearTarget: true,
+              ),
+            if (state.minimumDue > 0)
+              _quick(
+                'Minimum ${rupee(state.minimumDue)}',
+                state.minimumDue,
+                clearTarget: true,
+              ),
+            if (state.balance > 0)
+              _quick(
+                'Full balance ${rupee(state.balance)}',
+                state.balance,
+                clearTarget: true,
+              ),
           ],
         ),
-        const SizedBox(height: 14),
-        Container(
-          height: 48,
-          padding: const EdgeInsets.symmetric(horizontal: 13),
-          decoration: BoxDecoration(
-            color: c.c2,
-            borderRadius: BorderRadius.circular(14),
+        if (state.statements.where((s) => s.remaining > 0).length > 1) ...[
+          const SizedBox(height: 10),
+          AppSelect<String>(
+            value: _target == null ? 'auto' : _target!.toIso8601String(),
+            options: [
+              const AppSelectOption('auto', 'Auto · oldest unpaid first'),
+              for (final s in state.statements.where((s) => s.remaining > 0))
+                AppSelectOption(
+                  s.end.toIso8601String(),
+                  'Statement ${dayMonth(s.start)} – ${dayMonth(s.end)} · '
+                      '${rupee(s.remaining)} left',
+                ),
+            ],
+            onChanged: (value) => setState(() {
+              _target = value == null || value == 'auto'
+                  ? null
+                  : DateTime.parse(value);
+            }),
           ),
-          alignment: Alignment.centerLeft,
-          child: TextField(
-            controller: _input,
-            textAlignVertical: TextAlignVertical.center,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            style: AppTypography.sans(size: 14, color: c.tx),
-            onChanged: (value) {
-              final parsed = double.tryParse(value);
-              if (parsed != null) setState(() => _amount = parsed);
-            },
-            decoration: InputDecoration(
-              isDense: true,
-              contentPadding: EdgeInsets.zero,
-              border: InputBorder.none,
-              hintText: 'Or enter an amount',
-              hintStyle: AppTypography.sans(size: 13, color: c.mu),
-            ),
-          ),
-        ),
+        ],
         const SizedBox(height: 10),
         LabeledField(
           label: 'Pay from',
@@ -168,76 +226,365 @@ class _PayCardSheetState extends ConsumerState<_PayCardSheet> {
             onChanged: (value) => setState(() => _accountId = value),
           ),
         ),
-        PrimaryButton(label: 'Pay now', onTap: _pay),
+        const SizedBox(height: 14),
+        _PlanPreview(
+          plan: plan,
+          settled: settled,
+          intoCredit: intoCredit,
+          afterDue: afterDue,
+          statements: state.statements,
+        ),
+        const SizedBox(height: 16),
+        PrimaryButton(
+          label: _amount <= 0 ? 'Enter an amount' : 'Pay ${rupee(_amount)}',
+          onTap: _amount <= 0 ? null : _pay,
+        ),
       ],
     );
   }
+
+  Widget _quick(String label, double value, {bool clearTarget = false}) =>
+      AppPill(
+        label: label,
+        onTap: () => setState(() {
+          _input.text = value.round().toString();
+          if (clearTarget) _target = null;
+        }),
+      );
 }
 
-Future<void> showEmiSheet(BuildContext context, String cardId) {
-  return showAppSheet<void>(context, (_) => _EmiSheet(cardId: cardId));
-}
+class _AmountCard extends StatelessWidget {
+  const _AmountCard({required this.controller, required this.onChanged});
 
-class _EmiSheet extends ConsumerStatefulWidget {
-  const _EmiSheet({required this.cardId});
-
-  final String cardId;
-
-  @override
-  ConsumerState<_EmiSheet> createState() => _EmiSheetState();
-}
-
-class _EmiSheetState extends ConsumerState<_EmiSheet> {
-  int _months = 3;
+  final TextEditingController controller;
+  final VoidCallback onChanged;
 
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+      decoration: BoxDecoration(
+        color: c.c2,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: c.ln),
+      ),
+      child: Row(
+        children: [
+          Text('₹', style: AppTypography.serif(size: 34, color: c.mu)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => onChanged(),
+              style: AppTypography.serif(
+                size: 38,
+                color: c.tx,
+                letterSpacing: -0.8,
+                height: 1.05,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+                border: InputBorder.none,
+                hintText: '0',
+                hintStyle: AppTypography.serif(size: 38, color: c.mu),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlanPreview extends StatelessWidget {
+  const _PlanPreview({
+    required this.plan,
+    required this.settled,
+    required this.intoCredit,
+    required this.afterDue,
+    required this.statements,
+  });
+
+  final List<({DateTime end, double amount})> plan;
+  final double settled;
+  final double intoCredit;
+  final double afterDue;
+  final List<CardCycleInfo> statements;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    final rows = <Widget>[];
+    for (final part in plan) {
+      if (part.end.year == 1970) continue;
+      CardCycleInfo? match;
+      for (final s in statements) {
+        if (s.end.isAtSameMomentAs(part.end)) match = s;
+      }
+      rows.add(
+        DetailRow(
+          label: match == null
+              ? 'Statement'
+              : 'Statement ${dayMonth(match.start)} – ${dayMonth(match.end)}',
+          value: rupee(part.amount),
+          sub: match?.status == StatementStatus.overdue ? 'clears overdue' : null,
+        ),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: c.c1,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: c.ln),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const PremiumLabel('What this will settle'),
+          if (rows.isEmpty)
+            Text(
+              'No open statements — the whole amount becomes a credit on the card.',
+              style: AppTypography.sans(size: 12, color: c.mu),
+            )
+          else
+            ...rows,
+          if (intoCredit > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              '${rupee(intoCredit)} stays as a credit balance on the card.',
+              style: AppTypography.sans(size: 11, color: c.mu, height: 1.4),
+            ),
+          ],
+          if (settled > 0) ...[
+            const SizedBox(height: 8),
+            Text(
+              afterDue > 0
+                  ? '${rupee(afterDue)} will remain due after this payment.'
+                  : 'This clears everything you owe on the card.',
+              style: AppTypography.sans(
+                size: 11,
+                color: afterDue > 0 ? c.mu : c.ac,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Payment history
+// ═══════════════════════════════════════════════════════════════════════════
+
+Future<void> showCardPaymentsSheet(BuildContext context, String cardId) {
+  return showAppSheet<void>(
+    context,
+    (_) => _CardPaymentsSheet(cardId: cardId),
+  );
+}
+
+class _CardPaymentsSheet extends ConsumerWidget {
+  const _CardPaymentsSheet({required this.cardId});
+
+  final String cardId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.spend;
     final snapshot = ref.watch(financeSnapshotProvider);
-    final card = snapshot.cardById(widget.cardId);
+    final card = snapshot.cardById(cardId);
     if (card == null) return const SizedBox.shrink();
-    final amount = card.outstanding;
-    final emi = FinanceCalculator.emiFor(amount, 13, _months).roundToDouble();
-    final interest = emi * _months - amount;
+    final entries = card.payments.indexed.toList()
+      ..sort((a, b) => b.$2.date.compareTo(a.$2.date));
+    final total = card.payments.fold<double>(0, (s, p) => s + p.amount);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Convert ${rupee(amount)} to EMI',
-          style: AppTypography.sans(size: 14, color: c.mu),
+        PremiumSheetHeader(
+          icon: 'receipt',
+          title: 'Payments',
+          subtitle: '${card.name} · ${rupee(total)} paid in total',
+          accent: c.ac,
         ),
-        SegmentedControl<int>(
-          options: const [
-            SegmentedOption(3, '3 months'),
-            SegmentedOption(6, '6 months'),
-            SegmentedOption(12, '12 months'),
-          ],
-          selected: _months,
-          onChanged: (value) => setState(() => _months = value),
-        ),
-        Text(
-          rupee(emi),
-          style: AppTypography.serif(size: 50, color: c.tx, height: 1.1),
-        ),
-        Text(' /mo', style: AppTypography.sans(size: 12, color: c.mu)),
-        Text(
-          '13% p.a. · total interest ${rupee(interest)}',
-          style: AppTypography.sans(size: 12, color: c.mu),
-        ),
-        AppButton(
-          label: 'Confirm plan',
-          centered: true,
-          margin: const EdgeInsets.only(top: 16),
-          onTap: () {
-            Navigator.of(context).pop();
-            ref.read(toastProvider.notifier).show('EMI plan created');
-          },
-        ),
+        const SizedBox(height: 12),
+        if (entries.isEmpty)
+          Text(
+            'No payments recorded yet.',
+            style: AppTypography.sans(size: 13, color: c.mu),
+          )
+        else
+          for (final entry in entries)
+            _PaymentTile(
+              payment: entry.$2,
+              accountName:
+                  snapshot.accountById(entry.$2.accountId)?.name ?? 'Account',
+              onTap: () => _openActions(
+                context,
+                ref,
+                card: card,
+                index: entry.$1,
+                payment: entry.$2,
+              ),
+            ),
       ],
     );
   }
+
+  Future<void> _openActions(
+    BuildContext context,
+    WidgetRef ref, {
+    required CreditCard card,
+    required int index,
+    required CardPayment payment,
+  }) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _PaymentActionSheet(payment: payment),
+    );
+    if (action == null || !context.mounted) return;
+    final repo = ref.read(cardRepositoryProvider);
+    try {
+      if (action == 'edit') {
+        Navigator.of(context).pop();
+        showPayCardSheet(
+          context,
+          card.id,
+          initialAmount: payment.amount,
+        );
+        return;
+      }
+      if (action == 'delete') {
+        await repo.deleteCardPayment(card.id, index);
+        if (!context.mounted) return;
+        Navigator.of(context).pop();
+        ref.read(toastProvider.notifier).show('Payment removed');
+      }
+    } catch (_) {
+      ref.read(toastProvider.notifier).show('Could not update the payment');
+    }
+  }
 }
+
+class _PaymentTile extends StatelessWidget {
+  const _PaymentTile({
+    required this.payment,
+    required this.accountName,
+    required this.onTap,
+  });
+
+  final CardPayment payment;
+  final String accountName;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.ln))),
+        child: Row(
+          children: [
+            SpendIcon('arrowRight', size: 16, color: c.ac),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(dayLabel(payment.date),
+                      style: AppTypography.sans(size: 13, color: c.tx)),
+                  Text(
+                    'from $accountName'
+                    '${payment.statementEnd != null ? ' · settles ${dayMonth(payment.statementEnd!)}' : ' · credit'}',
+                    style: AppTypography.sans(size: 11, color: c.mu),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              rupee(payment.amount),
+              style: AppTypography.sans(
+                size: 14,
+                color: c.tx,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaymentActionSheet extends StatelessWidget {
+  const _PaymentActionSheet({required this.payment});
+
+  final CardPayment payment;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: c.c1,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: c.ln),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Text(
+                    '${rupee(payment.amount)} · ${dayLabel(payment.date)}',
+                    style: AppTypography.sans(size: 14, color: c.tx),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            ListTile(
+              leading: SpendIcon('trash', size: 18, color: c.co),
+              title: Text(
+                'Delete payment',
+                style: AppTypography.sans(size: 14, color: c.co),
+              ),
+              onTap: () => Navigator.of(context).pop('delete'),
+            ),
+            ListTile(
+              leading: SpendIcon('refresh', size: 18, color: c.tx),
+              title: Text(
+                'Correct amount',
+                style: AppTypography.sans(size: 14, color: c.tx),
+              ),
+              onTap: () => Navigator.of(context).pop('edit'),
+            ),
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Manage card
+// ═══════════════════════════════════════════════════════════════════════════
 
 Future<void> showManageCardSheet(BuildContext context, String cardId) {
   return showAppSheet<void>(context, (_) => _ManageCardSheet(cardId: cardId));
@@ -258,6 +605,8 @@ class _ManageCardSheetState extends ConsumerState<_ManageCardSheet> {
   late final TextEditingController _limit;
   late final TextEditingController _statementDay;
   late final TextEditingController _dueDay;
+  late final TextEditingController _opening;
+  late final TextEditingController _rewardRate;
 
   @override
   void initState() {
@@ -270,6 +619,10 @@ class _ManageCardSheetState extends ConsumerState<_ManageCardSheet> {
       text: (card?.statementDay ?? 20).toString(),
     );
     _dueDay = TextEditingController(text: (card?.dueDay ?? 10).toString());
+    _opening = TextEditingController(
+      text: (card?.openingOutstanding ?? 0).round().toString(),
+    );
+    _rewardRate = TextEditingController(text: '${card?.rewardRate ?? 0}');
   }
 
   @override
@@ -279,6 +632,8 @@ class _ManageCardSheetState extends ConsumerState<_ManageCardSheet> {
     _limit.dispose();
     _statementDay.dispose();
     _dueDay.dispose();
+    _opening.dispose();
+    _rewardRate.dispose();
     super.dispose();
   }
 
@@ -286,13 +641,20 @@ class _ManageCardSheetState extends ConsumerState<_ManageCardSheet> {
     final snapshot = ref.read(financeSnapshotProvider);
     final card = snapshot.cardById(widget.cardId);
     if (card == null) return;
+    final sd = int.tryParse(_statementDay.text) ?? card.statementDay;
+    final dd = int.tryParse(_dueDay.text) ?? card.dueDay;
+    if (sd < 1 || sd > 28 || dd < 1 || dd > 28) {
+      ref.read(toastProvider.notifier).show('Billing days must be 1–28');
+      return;
+    }
     final updated = card.copyWith(
       name: _name.text.trim().isEmpty ? card.name : _name.text.trim(),
       cardHolder: _holder.text.trim(),
       limit: double.tryParse(_limit.text) ?? card.limit,
-      statementDay: (int.tryParse(_statementDay.text) ?? card.statementDay)
-          .clamp(1, 28),
-      dueDay: (int.tryParse(_dueDay.text) ?? card.dueDay).clamp(1, 28),
+      statementDay: sd,
+      dueDay: dd,
+      openingOutstanding: double.tryParse(_opening.text) ?? card.openingOutstanding,
+      rewardRate: int.tryParse(_rewardRate.text) ?? card.rewardRate,
     );
     await ref.read(cardRepositoryProvider).updateCard(updated);
     if (!mounted) return;
@@ -301,6 +663,45 @@ class _ManageCardSheetState extends ConsumerState<_ManageCardSheet> {
   }
 
   Future<void> _remove() async {
+    final keep = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: context.spend.c1,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Text(
+          'Remove this card?',
+          style: AppTypography.serif(size: 22, color: context.spend.tx),
+        ),
+        content: Text(
+          'Your spending stays in the ledger but is no longer tied to the '
+          'card.',
+          style: AppTypography.sans(
+            size: 13,
+            color: context.spend.mu,
+            height: 1.45,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text('Cancel',
+                style: AppTypography.sans(size: 14, color: context.spend.mu)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(
+              'Remove',
+              style: AppTypography.sans(
+                size: 14,
+                color: context.spend.co,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (keep != true) return;
     await ref.read(cardRepositoryProvider).removeCard(widget.cardId);
     if (!mounted) return;
     Navigator.of(context).pop();
@@ -310,84 +711,88 @@ class _ManageCardSheetState extends ConsumerState<_ManageCardSheet> {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final snapshot = ref.watch(financeSnapshotProvider);
+    final card = snapshot.cardById(widget.cardId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SheetTitle('Manage card'),
+        const PremiumSheetHeader(
+          icon: 'cards',
+          title: 'Manage card',
+          subtitle: 'Billing setup and what you currently owe.',
+        ),
+        const SizedBox(height: 16),
+        const PremiumLabel('Card name'),
+        PremiumField(controller: _name, hint: 'Card name'),
         const SizedBox(height: 12),
-        LabeledField(
-          label: 'Card name',
-          child: _SheetField(controller: _name, hint: 'Card name'),
+        const PremiumLabel('Cardholder name'),
+        PremiumField(controller: _holder, hint: 'Cardholder name'),
+        const SizedBox(height: 12),
+        const PremiumLabel('Credit limit'),
+        PremiumField(
+          controller: _limit,
+          hint: 'Credit limit',
+          number: true,
+          prefix: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        LabeledField(
-          label: 'Cardholder name',
-          child: _SheetField(controller: _holder, hint: 'Cardholder name'),
-        ),
+        const SizedBox(height: 12),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: LabeledField(
-                label: 'Credit limit',
-                child: _SheetField(
-                  controller: _limit,
-                  hint: 'Credit limit',
-                  number: true,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const PremiumLabel('Statement day'),
+                  PremiumField(
+                    controller: _statementDay,
+                    hint: '1–28',
+                    number: true,
+                  ),
+                ],
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 10),
             Expanded(
-              child: LabeledField(
-                label: 'Statement day',
-                child: _SheetField(
-                  controller: _statementDay,
-                  hint: 'Statement day',
-                  number: true,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const PremiumLabel('Due day'),
+                  PremiumField(
+                    controller: _dueDay,
+                    hint: '1–28',
+                    number: true,
+                  ),
+                ],
               ),
             ),
           ],
         ),
-        LabeledField(
-          label: 'Payment due day',
-          child: _SheetField(
-            controller: _dueDay,
-            hint: 'Payment due day',
-            number: true,
-          ),
+        const SizedBox(height: 12),
+        const PremiumLabel('Balance owed today'),
+        PremiumField(
+          controller: _opening,
+          hint: '0',
+          number: true,
+          prefix: '₹ ',
         ),
-        const SizedBox(height: 4),
-        const SectionCaption(
-          'Statement history',
-          margin: EdgeInsets.only(top: 12, bottom: 8),
+        const SizedBox(height: 6),
+        Text(
+          'Set this to what your bank shows now if it differs — payments '
+          'after today are tracked on top.',
+          style: AppTypography.sans(size: 11, color: c.mu, height: 1.4),
         ),
-        AppCard(
-          child: Column(
-            children: [
-              for (final row in const [
-                ['Oct', 21340],
-                ['Sep', 17980],
-                ['Aug', 24110],
-              ])
-                KeyValueRow(
-                  label: '${row[0]} statement',
-                  value: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      MoneyText(
-                        rupee(row[1] as int),
-                        style: AppTypography.sans(size: 14, color: c.tx),
-                      ),
-                      const SizedBox(width: 10),
-                      const AppPill(label: 'Paid'),
-                    ],
-                  ),
-                  border: row[0] != 'Aug',
-                ),
-            ],
-          ),
+        const SizedBox(height: 12),
+        const PremiumLabel('Reward points per ₹1,000 spent'),
+        PremiumField(
+          controller: _rewardRate,
+          hint: '0',
+          number: true,
         ),
+        const SizedBox(height: 6),
+        if (card != null)
+          _StatementsPreview(statements: _cardState(snapshot, widget.cardId).statements),
+        const SizedBox(height: 8),
         PrimaryButton(label: 'Save changes', onTap: _save),
         AppButton(
           label: 'Remove card',
@@ -400,720 +805,49 @@ class _ManageCardSheetState extends ConsumerState<_ManageCardSheet> {
   }
 }
 
-Future<void> showAddCardSheet(BuildContext context) {
-  return showAppSheet<void>(context, (_) => const _AddCardSheet());
-}
+/// Real statement history, replacing the old hard-coded demo rows.
+class _StatementsPreview extends StatelessWidget {
+  const _StatementsPreview({required this.statements});
 
-class _AddCardSheet extends ConsumerStatefulWidget {
-  const _AddCardSheet();
-
-  @override
-  ConsumerState<_AddCardSheet> createState() => _AddCardSheetState();
-}
-
-class _AddCardSheetState extends ConsumerState<_AddCardSheet> {
-  final _name = TextEditingController();
-  final _holder = TextEditingController();
-  final _limit = TextEditingController();
-  final _last4 = TextEditingController();
-  final _statementDay = TextEditingController(text: '20');
-  final _dueDay = TextEditingController(text: '10');
-
-  @override
-  void initState() {
-    super.initState();
-    _holder.text = ref.read(settingsProvider).userName;
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _holder.dispose();
-    _limit.dispose();
-    _last4.dispose();
-    _statementDay.dispose();
-    _dueDay.dispose();
-    super.dispose();
-  }
-
-  int get _statement => int.tryParse(_statementDay.text) ?? 0;
-  int get _due => int.tryParse(_dueDay.text) ?? 0;
-  double get _limitValue => double.tryParse(_limit.text) ?? 0;
-  String get _digits => _last4.text.trim();
-
-  Future<void> _add() async {
-    if (_name.text.trim().isEmpty) {
-      ref.read(toastProvider.notifier).show('Name the card');
-      return;
-    }
-    if (_holder.text.trim().isEmpty) {
-      ref.read(toastProvider.notifier).show('Enter the cardholder name');
-      return;
-    }
-    if (_limitValue <= 0) {
-      ref.read(toastProvider.notifier).show('Enter a credit limit');
-      return;
-    }
-    if (_digits.length != 4 || int.tryParse(_digits) == null) {
-      ref.read(toastProvider.notifier).show('Enter the last 4 digits');
-      return;
-    }
-    if (_statement < 1 || _statement > 28 || _due < 1 || _due > 28) {
-      ref.read(toastProvider.notifier).show('Billing days must be 1–28');
-      return;
-    }
-    await ref
-        .read(cardRepositoryProvider)
-        .addCard(
-          name: _name.text.trim(),
-          limit: _limitValue,
-          last4: _digits,
-          statementDay: _statement,
-          dueDay: _due,
-          cardHolder: _holder.text.trim(),
-        );
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    ref.read(toastProvider.notifier).show('Card added');
-  }
+  final List<CardCycleInfo> statements;
 
   @override
   Widget build(BuildContext context) {
-    final name = _name.text.trim();
-    final last4 = _digits.isEmpty ? '••••' : _digits;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const PremiumSheetHeader(
-          icon: 'cards',
-          title: 'Add card',
-          subtitle: 'Track dues, statements and available credit.',
-        ),
-        const SizedBox(height: 18),
-        _CardPreview(
-          name: name.isEmpty ? 'NEW CARD' : name,
-          holder: _holder.text.trim(),
-          last4: last4,
-          limit: _limitValue,
-        ),
-        const SizedBox(height: 16),
-        const PremiumLabel('Card name', requiredField: true),
-        PremiumField(
-          controller: _name,
-          hint: 'e.g. HDFC Millennia',
-          icon: 'cards',
-          capitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.next,
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final preset in const [
-              'HDFC Millennia',
-              'ICICI Amazon Pay',
-              'Axis Neo',
-            ])
-              AppPill(
-                label: preset,
-                onTap: () => setState(() {
-                  _name.text = preset;
-                  _name.selection = TextSelection.collapsed(
-                    offset: preset.length,
-                  );
-                }),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        const PremiumLabel('Cardholder name', requiredField: true),
-        PremiumField(
-          controller: _holder,
-          hint: 'Name on card',
-          capitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.next,
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 16),
-        const PremiumLabel('Credit limit', requiredField: true),
-        PremiumField(
-          controller: _limit,
-          hint: '0',
-          number: true,
-          large: true,
-          prefix: '₹ ',
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const PremiumLabel('Last 4 digits', requiredField: true),
-                  PremiumField(
-                    controller: _last4,
-                    hint: '0000',
-                    number: true,
-                    maxLength: 4,
-                    textInputAction: TextInputAction.next,
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const PremiumLabel('Statement day'),
-                  PremiumField(
-                    controller: _statementDay,
-                    hint: '20',
-                    number: true,
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const PremiumLabel('Due day'),
-                  PremiumField(
-                    controller: _dueDay,
-                    hint: '10',
-                    number: true,
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        PremiumNotice(
-          icon: 'calendar',
-          text:
-              'Statement on the ${_ordinal(_statement)} · payment due on the ${_ordinal(_due)}.',
-        ),
-        const SizedBox(height: 18),
-        PrimaryButton(label: 'Add card', onTap: _add),
-      ],
-    );
-  }
-
-  String _ordinal(int day) {
-    if (day <= 0) return '—';
-    if (day >= 11 && day <= 13) return '${day}th';
-    return switch (day % 10) {
-      1 => '${day}st',
-      2 => '${day}nd',
-      3 => '${day}rd',
-      _ => '${day}th',
-    };
-  }
-}
-
-class _CardPreview extends StatelessWidget {
-  const _CardPreview({
-    required this.name,
-    required this.holder,
-    required this.last4,
-    required this.limit,
-  });
-
-  final String name;
-  final String holder;
-  final String last4;
-  final double limit;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 164,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: CreditCard.newCardGradient,
-        ),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
-            blurRadius: 26,
-            spreadRadius: -8,
-            offset: const Offset(0, 14),
-          ),
-        ],
-      ),
-      child: Stack(
-        children: [
-          Positioned(
-            right: -48,
-            top: -68,
-            child: Container(
-              width: 190,
-              height: 190,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-            ),
-          ),
-          Positioned(
-            right: 24,
-            top: 22,
-            child: Container(
-              width: 90,
-              height: 90,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    Colors.white.withValues(alpha: 0.06),
-                    Colors.white.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    'SPENDWISER',
-                    style: AppTypography.sans(
-                      size: 9,
-                      color: Colors.white.withValues(alpha: 0.52),
-                      letterSpacing: 2.1,
-                      weight: FontWeight.w500,
-                    ),
-                  ),
-                  const Spacer(),
-                  SpendIcon(
-                    'cards',
-                    size: 20,
-                    color: Colors.white.withValues(alpha: 0.7),
-                  ),
-                ],
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '••••  $last4',
-                    style: AppTypography.sans(
-                      size: 14,
-                      color: Colors.white.withValues(alpha: 0.72),
-                      letterSpacing: 2.4,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.serif(
-                      size: 24,
-                      color: Colors.white,
-                      height: 1.0,
-                    ),
-                  ),
-                ],
-              ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'CARDHOLDER',
-                          style: AppTypography.sans(
-                            size: 8,
-                            color: Colors.white.withValues(alpha: 0.45),
-                            letterSpacing: 1.2,
-                          ),
-                        ),
-                        Text(
-                          holder.isEmpty ? '—' : holder.toUpperCase(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.sans(
-                            size: 12,
-                            color: Colors.white.withValues(alpha: 0.9),
-                            weight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        'CREDIT LIMIT',
-                        style: AppTypography.sans(
-                          size: 8,
-                          color: Colors.white.withValues(alpha: 0.45),
-                          letterSpacing: 1.2,
-                        ),
-                      ),
-                      Text(
-                        rupee(limit),
-                        style: AppTypography.sans(
-                          size: 14,
-                          color: Colors.white.withValues(alpha: 0.9),
-                          weight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-Future<void> showStatementDetailSheet(
-  BuildContext context,
-  String cardId, {
-  int? statementIndex,
-  bool openCycle = false,
-}) {
-  return showAppSheet<void>(
-    context,
-    (_) => _StatementDetailSheet(
-      cardId: cardId,
-      statementIndex: statementIndex,
-      openCycle: openCycle,
-    ),
-  );
-}
-
-class _StatementDetailSheet extends ConsumerWidget {
-  const _StatementDetailSheet({
-    required this.cardId,
-    this.statementIndex,
-    this.openCycle = false,
-  });
-
-  final String cardId;
-  final int? statementIndex;
-  final bool openCycle;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.spend;
-    final snapshot = ref.watch(financeSnapshotProvider);
-    final card = snapshot.cardById(cardId);
-    if (card == null) return const SizedBox.shrink();
-    if (!openCycle && statementIndex == null) {
-      return const SizedBox.shrink();
+    if (statements.isEmpty) {
+      return Text(
+        'No statements yet — spending will appear here once the first cycle '
+        'closes.',
+        style: AppTypography.sans(size: 12, color: c.mu),
+      );
     }
-    final statement = openCycle ? null : card.statements[statementIndex!];
-    final cycle = card.openCycle;
-    final rangeStart = openCycle ? cycle?.start : statement?.start;
-    final rangeEnd = openCycle ? cycle?.end : statement?.end;
-    if (rangeStart == null || rangeEnd == null) return const SizedBox.shrink();
-    final tx =
-        snapshot
-            .forCard(cardId)
-            .where(
-              (t) =>
-                  !t.date.isBefore(rangeStart) &&
-                  t.date.isBefore(rangeEnd.add(const Duration(days: 1))),
-            )
-            .toList()
-          ..sort(compareTransactionsNewestFirst);
-    final categories = <String, double>{};
-    for (final t in tx) {
-      if (t.amount < 0) {
-        categories[t.category] = (categories[t.category] ?? 0) - t.amount;
-      }
-    }
-    final maxCategory = categories.values.isEmpty
-        ? 1.0
-        : categories.values.reduce((a, b) => a > b ? a : b);
-    final payments =
-        card.payments
-            .where(
-              (p) =>
-                  statement != null &&
-                  p.statementEnd != null &&
-                  dateOnly(p.statementEnd!).isAtSameMomentAs(statement.end),
-            )
-            .toList()
-          ..sort((a, b) => b.date.compareTo(a.date));
-
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(card.name, style: AppTypography.sans(size: 14, color: c.mu)),
-        Text(
-          openCycle ? 'Open cycle' : 'Statement',
-          style: AppTypography.serif(size: 30, color: c.tx),
-        ),
-        Text(
-          '${shortDate(rangeStart)} – ${shortDate(rangeEnd)}',
-          style: AppTypography.sans(size: 12, color: c.mu),
-        ),
-        const SizedBox(height: 12),
-        MetricGrid(
-          children: [
-            MetricTile(
-              label: openCycle ? 'Unbilled' : 'Billed',
-              amount: openCycle
-                  ? (cycle?.amount ?? 0)
-                  : (statement?.amount ?? 0),
-            ),
-            MetricTile(
-              label: openCycle ? 'Bills on' : 'Due date',
-              value: openCycle
-                  ? dayMonth(rangeEnd)
-                  : dayMonth(statement!.dueDate),
-            ),
-          ],
-        ),
-        if (!openCycle) ...[
-          const SizedBox(height: 10),
-          AppCard(
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Status',
-                        style: AppTypography.sans(size: 12, color: c.mu),
-                      ),
-                      Text(
-                        statement!.status.label,
-                        style: AppTypography.sans(
-                          size: 14,
-                          color: statement.status.color(c),
-                          weight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    MoneyText(
-                      '${rupee(statement.paid)} paid',
-                      style: AppTypography.sans(size: 14, color: c.tx),
-                    ),
-                    MoneyText(
-                      '${rupee(statement.remaining)} remaining',
-                      style: AppTypography.sans(size: 12, color: c.mu),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        Text(
-          '${tx.length} transactions totalling ${rupee(tx.fold<double>(0, (sum, t) => sum - t.amount))}',
-          style: AppTypography.sans(size: 12, color: c.mu),
-        ),
-        const SizedBox(height: 10),
-        for (final entry
-            in categories.entries.toList()
-              ..sort((a, b) => b.value.compareTo(a.value)))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        entry.key,
-                        style: AppTypography.sans(size: 12, color: c.tx),
-                      ),
-                    ),
-                    MoneyText(
-                      rupee(entry.value),
-                      style: AppTypography.sans(size: 12, color: c.mu),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: entry.value / maxCategory,
-                    minHeight: 4,
-                    backgroundColor: c.c2,
-                    valueColor: AlwaysStoppedAnimation(
-                      AppColors.category(entry.key),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         const SectionCaption(
-          'Transactions',
+          'Statement history',
           margin: EdgeInsets.only(top: 10, bottom: 6),
         ),
-        for (var i = 0; i < tx.length; i++)
-          _MiniTransaction(tx: tx[i], showDivider: i < tx.length - 1),
-        if (payments.isNotEmpty) ...[
-          const SectionCaption(
-            'Payments',
-            margin: EdgeInsets.only(top: 14, bottom: 6),
-          ),
-          AppCard(
-            child: Column(
+        for (final s in statements)
+          KeyValueRow(
+            label: '${shortDate(s.end)} · closes',
+            value: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                for (var i = 0; i < payments.length; i++)
-                  KeyValueRow(
-                    label:
-                        '${dayLabel(payments[i].date)} · from ${snapshot.accountById(payments[i].accountId)?.name ?? 'account'}',
-                    value: MoneyText(
-                      rupee(payments[i].amount),
-                      style: AppTypography.sans(size: 14, color: c.ac),
-                    ),
-                    border: i < payments.length - 1,
-                  ),
+                MoneyText(
+                  rupee(s.charged),
+                  style: AppTypography.sans(size: 14, color: c.tx),
+                ),
+                const SizedBox(width: 10),
+                AppPill(
+                  label: s.status.label,
+                  textColor: s.status.color(c),
+                  background: c.c1,
+                ),
               ],
             ),
           ),
-        ],
-        if (!openCycle && (statement?.remaining ?? 0) > 0)
-          PrimaryButton(
-            label: 'Pay ${rupee(statement!.remaining)}',
-            onTap: () {
-              Navigator.of(context).pop();
-              showPayCardSheet(
-                context,
-                cardId,
-                initialAmount: statement.remaining,
-              );
-            },
-          ),
-        AppButton(
-          label: 'Export statement',
-          centered: true,
-          margin: const EdgeInsets.only(top: 8),
-          onTap: () {
-            Navigator.of(context).pop();
-            ref.read(toastProvider.notifier).show('Exporting statement…');
-          },
-        ),
       ],
-    );
-  }
-}
-
-class _MiniTransaction extends StatelessWidget {
-  const _MiniTransaction({required this.tx, required this.showDivider});
-
-  final Transaction tx;
-  final bool showDivider;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: BoxDecoration(
-        border: showDivider ? Border(bottom: BorderSide(color: c.ln)) : null,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tx.merchant,
-                  style: AppTypography.sans(size: 13, color: c.tx),
-                ),
-                Text(
-                  [
-                    tx.category,
-                    tx.dateLabel,
-                    if (tx.addedTimeLabel != null) tx.addedTimeLabel!,
-                  ].join(' · '),
-                  style: AppTypography.sans(size: 11, color: c.mu),
-                ),
-              ],
-            ),
-          ),
-          MoneyText(
-            '−${rupee(tx.amount)}',
-            style: AppTypography.sans(size: 13, color: c.tx),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SheetField extends StatelessWidget {
-  const _SheetField({
-    required this.controller,
-    required this.hint,
-    this.number = false,
-  });
-
-  final TextEditingController controller;
-  final String hint;
-  final bool number;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return Container(
-      height: 48,
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 13),
-      decoration: BoxDecoration(
-        color: c.c2,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      alignment: Alignment.centerLeft,
-      child: TextField(
-        controller: controller,
-        textAlignVertical: TextAlignVertical.center,
-        keyboardType: number ? TextInputType.number : TextInputType.text,
-        style: AppTypography.sans(size: 13, color: c.tx),
-        decoration: InputDecoration(
-          isDense: true,
-          contentPadding: EdgeInsets.zero,
-          border: InputBorder.none,
-          counterText: '',
-          hintText: hint,
-          hintStyle: AppTypography.sans(size: 13, color: c.mu),
-        ),
-      ),
     );
   }
 }

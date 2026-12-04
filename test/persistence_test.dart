@@ -13,7 +13,7 @@ void main() {
 
       expect(saved, isNotNull);
       final first = store.current;
-      expect(first.transactions.length, 137);
+      expect(first.transactions.length, 128);
 
       final restored = MockFinanceStore.seeded(loadState: () => saved);
       final second = restored.current;

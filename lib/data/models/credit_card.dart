@@ -185,6 +185,8 @@ class CreditCard {
     this.dueLabel = '—',
     this.cycleLeftDays = 0,
     this.openingOutstanding = 0,
+    this.rewardRate = 0,
+    this.openingDate,
   });
 
   final String id;
@@ -209,7 +211,17 @@ class CreditCard {
   CardDue? due;
   String dueLabel;
   int cycleLeftDays;
+
+  /// Balance carried over when the card started being tracked (the anchor).
+  /// The live balance is this plus charges minus payments.
   final double openingOutstanding;
+
+  /// Reward points earned per ₹1,000 spent. 0 hides the reward line.
+  final int rewardRate;
+
+  /// When tracking started (charges before this are not counted towards the
+  /// balance, because [openingOutstanding] already includes them).
+  final DateTime? openingDate;
 
   double get available => (limit - outstanding).clamp(0, limit);
   double get utilisation =>
@@ -239,6 +251,8 @@ class CreditCard {
     String? dueLabel,
     int? cycleLeftDays,
     double? openingOutstanding,
+    int? rewardRate,
+    DateTime? openingDate,
   }) {
     return CreditCard(
       id: id,
@@ -263,6 +277,8 @@ class CreditCard {
       dueLabel: dueLabel ?? this.dueLabel,
       cycleLeftDays: cycleLeftDays ?? this.cycleLeftDays,
       openingOutstanding: openingOutstanding ?? this.openingOutstanding,
+      rewardRate: rewardRate ?? this.rewardRate,
+      openingDate: openingDate ?? this.openingDate,
     );
   }
 
@@ -289,6 +305,8 @@ class CreditCard {
     'dueLabel': dueLabel,
     'cycleLeftDays': cycleLeftDays,
     'openingOutstanding': openingOutstanding,
+    'rewardRate': rewardRate,
+    'openingDate': openingDate?.toIso8601String(),
   };
 
   factory CreditCard.fromJson(Map<String, dynamic> j) {
@@ -329,6 +347,10 @@ class CreditCard {
       dueLabel: j['dueLabel'] as String? ?? '—',
       cycleLeftDays: (j['cycleLeftDays'] as num? ?? 0).toInt(),
       openingOutstanding: (j['openingOutstanding'] as num? ?? 0).toDouble(),
+      rewardRate: (j['rewardRate'] as num? ?? 0).toInt(),
+      openingDate: j['openingDate'] == null
+          ? null
+          : DateTime.tryParse('${j['openingDate']}'),
     );
     return card;
   }
