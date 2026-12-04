@@ -258,7 +258,7 @@ class DebtSectionHeader extends StatelessWidget {
           Expanded(
             child: Text(title, style: AppTypography.caption(c.mu)),
           ),
-          if (trailing != null) trailing!,
+          ?trailing,
         ],
       ),
     );

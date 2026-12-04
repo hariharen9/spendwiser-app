@@ -557,7 +557,7 @@ class MockFinanceStore
 
   void _seedLoanTransactions(DateTime now) {
     final today = todayFrom(now);
-    final specs = <({String id, String name, String lender, LoanType type, double original, double rate, double emi, int emiDay, int tenure, DateTime start})>[
+    final specs = <({String id, String name, String lender, LoanType type, double original, double rate, double emi, int emiDay, int tenure, DateTime start, double balance})>[
       (
         id: 'loan-home',
         name: 'Home loan',
@@ -569,6 +569,7 @@ class MockFinanceStore
         emiDay: 5,
         tenure: 240,
         start: DateTime(now.year - 5, now.month, 5),
+        balance: 2150000,
       ),
       (
         id: 'loan-car',
@@ -581,6 +582,7 @@ class MockFinanceStore
         emiDay: 10,
         tenure: 60,
         start: DateTime(now.year - 2, now.month - 3, 10),
+        balance: 420000,
       ),
       (
         id: 'loan-personal',
@@ -593,37 +595,39 @@ class MockFinanceStore
         emiDay: 15,
         tenure: 60,
         start: DateTime(now.year - 2, now.month - 9, 15),
+        balance: 150000,
       ),
     ];
 
     for (final spec in specs) {
-      // Balance six months back is the anchor; the recent EMIs are the
-      // recorded log. Both use the same one-cycle-of-interest rule, so the
-      // demo balance reconciles exactly.
-      final anchorDate = DateTime(now.year, now.month - 6, 1);
-      final anchor = _balanceAt(
-        spec.original,
-        spec.rate,
-        spec.emi,
-        spec.start,
-        spec.emiDay,
-        anchorDate,
-      );
+      // The demo balances match the reference prototype. Tracking starts at the
+      // beginning of this month at that balance, and the recent EMIs are logged
+      // on top of it — so the card balance is the reference figure minus only
+      // this month's payment, and every payment's split is exact.
+      final anchorDate = DateTime(now.year, now.month, 1);
       var loan = Loan(
         id: spec.id,
         name: spec.name,
         lender: spec.lender,
         type: spec.type,
-        outstanding: anchor,
+        outstanding: spec.balance,
         original: spec.original,
         rate: spec.rate,
         emi: spec.emi,
         emiDay: spec.emiDay,
         tenureMonths: spec.tenure,
         startDate: spec.start,
-        firstEmiDate: DateTime(spec.start.year, spec.start.month + 1, spec.emiDay),
+        firstEmiDate: DateTime(
+          spec.start.year,
+          spec.start.month + 1,
+          spec.emiDay,
+        ),
       );
-      loan = LoanEngine.anchored(loan, balance: anchor, date: anchorDate);
+      loan = LoanEngine.anchored(
+        loan,
+        balance: spec.balance,
+        date: anchorDate,
+      );
 
       final payments = <LoanPayment>[];
       for (var k = 5; k >= 0; k--) {
@@ -660,31 +664,6 @@ class MockFinanceStore
       );
       _loans.add(loan);
     }
-  }
-
-  /// Balance of a loan after every EMI due strictly before [asOf], priced
-  /// with one month of interest per EMI (the app's transparent convention).
-  static double _balanceAt(
-    double original,
-    double rate,
-    double emi,
-    DateTime start,
-    int emiDay,
-    DateTime asOf,
-  ) {
-    var balance = original;
-    var month = DateTime(start.year, start.month + 1);
-    var guard = 0;
-    while (guard++ < 600) {
-      final due = DateTime(month.year, month.month, emiDay.clamp(1, 28));
-      if (!due.isBefore(asOf)) break;
-      final interest = (balance * rate / 1200).roundToDouble();
-      final principal = (emi - interest).clamp(0, balance);
-      balance -= principal;
-      if (balance <= 0) break;
-      month = DateTime(month.year, month.month + 1);
-    }
-    return balance;
   }
 
   // ------------------------------------------------------------- snapshot ---

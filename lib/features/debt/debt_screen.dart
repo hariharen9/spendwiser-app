@@ -16,9 +16,12 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/money_text.dart';
 import '../../core/widgets/pressable.dart';
 import '../../core/widgets/section_caption.dart';
+import '../../core/widgets/segmented_control.dart';
 import '../../data/models/finance_snapshot.dart';
 import '../../data/models/loan.dart';
 import '../../data/services/loan_engine.dart';
+import 'debt_progress.dart';
+import 'debt_dashboard.dart';
 import 'debt_sheets.dart';
 import 'debt_widgets.dart';
 
@@ -35,6 +38,7 @@ class DebtScreen extends ConsumerStatefulWidget {
 
 class _DebtScreenState extends ConsumerState<DebtScreen> {
   String? _selectedId;
+  bool _overview = true;
 
   void _open(Loan loan) {
     Haptics.light();
@@ -52,7 +56,12 @@ class _DebtScreenState extends ConsumerState<DebtScreen> {
         onBack: () => setState(() => _selectedId = null),
       );
     }
-    return DebtHome(snapshot: snapshot, onOpen: _open);
+    return DebtHome(
+      snapshot: snapshot,
+      overview: _overview,
+      onToggleOverview: (value) => setState(() => _overview = value),
+      onOpen: _open,
+    );
   }
 }
 
@@ -61,10 +70,18 @@ class _DebtScreenState extends ConsumerState<DebtScreen> {
 // ═══════════════════════════════════════════════════════════════════════════
 
 class DebtHome extends ConsumerWidget {
-  const DebtHome({super.key, required this.snapshot, required this.onOpen});
+  const DebtHome({
+    super.key,
+    required this.snapshot,
+    required this.onOpen,
+    this.overview = true,
+    this.onToggleOverview,
+  });
 
   final FinanceSnapshot snapshot;
   final ValueChanged<Loan> onOpen;
+  final bool overview;
+  final ValueChanged<bool>? onToggleOverview;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -124,47 +141,74 @@ class DebtHome extends ConsumerWidget {
             ),
           ),
         ),
-        _HomeHero(totals: totals, count: items.length),
-        if (items.isEmpty && closed.isEmpty)
-          EmptyState(
-            title: 'Track your first loan',
-            message:
-                'Add a home, car, personal or hand loan. Log EMIs and payments '
-                'to see exactly where you stand and what is left.',
-            actionLabel: 'Add a loan',
-            onAction: () => showLoanFormSheet(context),
+        if (items.isNotEmpty || closed.isNotEmpty)
+          SegmentedControl<String>(
+            margin: const EdgeInsets.only(top: 6, bottom: 2),
+            options: const [
+              SegmentedOption('overview', 'Overview'),
+              SegmentedOption('loans', 'Loans'),
+            ],
+            selected: overview ? 'overview' : 'loans',
+            onChanged: (value) => onToggleOverview?.call(value == 'overview'),
           ),
-        if (overdue > 0)
-          _Notice(
-            icon: 'info',
-            color: c.co,
-            title: '$overdue loan${overdue == 1 ? '' : 's'} overdue',
-            message: 'An EMI is past its due date. Open it to catch up.',
-          ),
-        if (stalled > 0) ...[
-          const SizedBox(height: 10),
-          _Notice(
-            icon: 'info',
-            color: c.co,
-            title: 'An EMI can\'t repay its interest',
-            message:
-                'One loan\'s EMI is lower than its monthly interest, so it will '
-                'never finish. Raise the EMI or prepay.',
+        if (overview) ...[
+          if (items.isEmpty && closed.isEmpty)
+            EmptyState(
+              title: 'Track your first loan',
+              message:
+                  'Add a home, car, personal or hand loan. Log EMIs and payments '
+                  'to see exactly where you stand and what is left.',
+              actionLabel: 'Add a loan',
+              onAction: () => showLoanFormSheet(context),
+            )
+          else ...[
+            DebtDashboard(
+              snapshot: snapshot,
+              onOpenLoan: (id) {
+                final loan = snapshot.loanById(id);
+                if (loan != null) onOpen(loan);
+              },
+              onAddLoan: () => showLoanFormSheet(context),
+            ),
+            AddTile(
+              label: 'Add another loan',
+              onTap: () => showLoanFormSheet(context),
+            ),
+          ],
+        ] else ...[
+          _HomeHero(totals: totals, count: items.length),
+          if (overdue > 0)
+            _Notice(
+              icon: 'info',
+              color: c.co,
+              title: '$overdue loan${overdue == 1 ? '' : 's'} overdue',
+              message: 'An EMI is past its due date. Open it to catch up.',
+            ),
+          if (stalled > 0) ...[
+            const SizedBox(height: 10),
+            _Notice(
+              icon: 'info',
+              color: c.co,
+              title: 'An EMI can\'t repay its interest',
+              message:
+                  'One loan\'s EMI is lower than its monthly interest, so it will '
+                  'never finish. Raise the EMI or prepay.',
+            ),
+          ],
+          if (items.isNotEmpty) ...[
+            const DebtSectionHeader(title: 'Your loans'),
+            for (final item in items)
+              _LoanCard(state: item, onTap: () => onOpen(item.loan)),
+          ],
+          if (closed.isNotEmpty) ...[
+            DebtSectionHeader(title: 'Closed · ${closed.length}'),
+            _ClosedGroup(closed: closed, onOpen: onOpen),
+          ],
+          AddTile(
+            label: 'Add another loan',
+            onTap: () => showLoanFormSheet(context),
           ),
         ],
-        if (items.isNotEmpty) ...[
-          const DebtSectionHeader(title: 'Your loans'),
-          for (final item in items)
-            _LoanCard(state: item, onTap: () => onOpen(item.loan)),
-        ],
-        if (closed.isNotEmpty) ...[
-          DebtSectionHeader(title: 'Closed · ${closed.length}'),
-          _ClosedGroup(closed: closed, onOpen: onOpen),
-        ],
-        AddTile(
-          label: 'Add another loan',
-          onTap: () => showLoanFormSheet(context),
-        ),
       ],
     );
   }
@@ -1175,32 +1219,32 @@ class _OverviewCard extends StatelessWidget {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    _Gauge(
+                    ProgressRing(
                       fraction: loan.original <= 0
                           ? 0
                           : (1 - state.currentBalance / loan.original)
                               .clamp(0.0, 1.0),
                       color: loan.type.color,
                       track: c.c2,
-                    ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          loan.original <= 0
-                              ? '0%'
-                              : '${((1 - state.currentBalance / loan.original) * 100).round()}%',
-                          style: AppTypography.serif(
-                            size: 22,
-                            color: c.tx,
-                            height: 1,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            loan.original <= 0
+                                ? '0%'
+                                : '${((1 - state.currentBalance / loan.original) * 100).round()}%',
+                            style: AppTypography.serif(
+                              size: 20,
+                              color: c.tx,
+                              height: 1,
+                            ),
                           ),
-                        ),
-                        Text(
-                          'repaid',
-                          style: AppTypography.sans(size: 9, color: c.mu),
-                        ),
-                      ],
+                          Text(
+                            'repaid',
+                            style: AppTypography.sans(size: 9, color: c.mu),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -1258,61 +1302,6 @@ class _OverviewCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Gauge extends StatelessWidget {
-  const _Gauge({
-    required this.fraction,
-    required this.color,
-    required this.track,
-  });
-
-  final double fraction;
-  final Color color;
-  final Color track;
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: const Size(96, 96),
-      painter: _GaugePainter(fraction: fraction, color: color, track: track),
-    );
-  }
-}
-
-class _GaugePainter extends CustomPainter {
-  _GaugePainter({
-    required this.fraction,
-    required this.color,
-    required this.track,
-  });
-
-  final double fraction;
-  final Color color;
-  final Color track;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Rect.fromLTWH(7, 7, size.width - 14, size.height - 14);
-    final base = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 8
-      ..strokeCap = StrokeCap.round;
-    canvas.drawArc(rect, -math.pi / 2, math.pi * 2, false, base..color = track);
-    if (fraction > 0) {
-      canvas.drawArc(
-        rect,
-        -math.pi / 2,
-        math.pi * 2 * fraction.clamp(0.0, 1.0),
-        false,
-        base..color = color,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _GaugePainter oldDelegate) =>
-      oldDelegate.fraction != fraction || oldDelegate.color != color;
 }
 
 // ── Schedule ─────────────────────────────────────────────────────────────────
@@ -1376,14 +1365,23 @@ class _ScheduleCardState extends State<_ScheduleCard> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                for (var i = 0; i < years.length; i++) ...[
-                  AppPill(
-                    label: '${years[i]}',
-                    active: i == index,
-                    onTap: () => setState(() => _year = i),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < years.length; i++) ...[
+                          AppPill(
+                            label: '${years[i]}',
+                            active: i == index,
+                            onTap: () => setState(() => _year = i),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(width: 6),
-                ],
+                ),
                 Pressable(
                   onTap: index < years.length - 1
                       ? () => setState(() => _year = index + 1)
@@ -1540,7 +1538,7 @@ class _PaymentsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
-    final payments = [...loan.payments.indexed.toList()]
+    final payments = [...loan.payments.indexed]
         .map((e) => (index: e.$1, payment: e.$2))
         .toList()
       ..sort((a, b) => b.payment.date.compareTo(a.payment.date));

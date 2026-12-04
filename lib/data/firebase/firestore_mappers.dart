@@ -279,25 +279,23 @@ Loan loanFromDoc(
   }
   payments.sort((a, b) => a.date.compareTo(b.date));
 
+  // Legacy docs stored `currentOutstanding` as the balance when tracking
+  // started, together with the payment history after it (`importedPayments`
+  // and the loan-linked transactions). So that figure is the anchor, not the
+  // balance after those payments — otherwise the history would be applied
+  // twice. Newer docs write `mobileBalance` explicitly.
   final documentedAnchor = data['mobileBalance'] is num
       ? asDouble(data['mobileBalance'])
       : null;
-  final anchor = documentedAnchor ??
-      (asInt(data['mobileDataVersion']) >= 1
-          ? null
-          : _legacyAnchor(data, sortedPayments));
+  final anchor = documentedAnchor ?? _legacyAnchor(data);
 
   final loan = Loan(
     id: id,
     name: asString(data['name'], 'Loan'),
     lender: asString(data['mobileLender']),
     type: loanTypeFromRemote(asString(data['type'])),
-    outstanding:
-        anchor ??
-        (asDouble(data['currentOutstanding']) > 0
-            ? asDouble(data['currentOutstanding'])
-            : original),
-    original: original > 0 ? original : asDouble(data['currentOutstanding']),
+    outstanding: anchor ?? original,
+    original: original > 0 ? original : (anchor ?? 0),
     rate: rate,
     emi: emi,
     emiDay: emiDay,
@@ -315,21 +313,20 @@ Loan loanFromDoc(
   return LoanEngine.normalized(loan);
 }
 
-/// Anchor for documents written by older app builds: the tracked balance as
-/// of the day tracking started, with that period's transactions described in
-/// `importedPayments`.
-double _legacyAnchor(
-  Map<String, dynamic> data,
-  List<Map<String, dynamic>> paymentDocs,
-) {
+/// Anchor for documents written by older app builds. Those stored the tracked
+/// balance in `currentOutstanding` at the moment tracking began and then wrote
+/// each later payment (as `importedPayments` and loan-tagged transactions), so
+/// that balance is the anchor and the payments apply on top of it.
+double? _legacyAnchor(Map<String, dynamic> data) {
   final tracked = data['currentOutstanding'];
   if (tracked is num) return tracked.toDouble();
   final imported = (data['importedPayments'] as List?) ?? const [];
   if (imported.isEmpty) return asDouble(data['loanAmount']);
+  // Without a tracked balance, the last imported row's remaining balance is
+  // the best available anchor.
   final last = asMap(imported.last);
   final remaining = asDouble(last['remaining']);
-  if (remaining > 0) return remaining;
-  return asDouble(last['principal']) > 0 ? 0 : asDouble(data['loanAmount']);
+  return remaining >= 0 ? remaining : asDouble(data['loanAmount']);
 }
 
 RecurringTransaction recurringFromDoc(String id, Map<String, dynamic> data) {

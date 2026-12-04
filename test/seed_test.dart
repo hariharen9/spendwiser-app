@@ -4,13 +4,16 @@ import 'package:spendwiser_app/data/services/finance_calculator.dart';
 
 void main() {
   test('seed matches the reference prototype snapshot', () async {
+    // The three demo loans are anchored at the prototype's balances on the
+    // first of this month and log later EMIs on top, so the balance is that
+    // reference figure minus only the principal already paid this month.
     final store = MockFinanceStore.seeded(now: DateTime(2026, 11, 9, 14, 20));
     final s = store.current;
 
-    expect(s.transactions.length, 152);
-    expect(s.netWorth, 1054100);
+    expect(s.transactions.length, 137);
+    expect(s.loanOutstanding, closeTo(2710729.17, 1));
+    expect(s.netWorth, closeTo(1063370.83, 1));
     expect(s.cardDues, 25660);
-    expect(s.loanOutstanding, 2720000);
     expect(s.totalBudgetLimit, 88000);
     expect(s.totalBudgetSpent, 61780);
 
@@ -34,7 +37,7 @@ void main() {
     expect(flow.expense, 86280);
 
     final health = FinanceCalculator.health(s, now: DateTime(2026, 11, 9));
-    expect(health.score, 61);
+    expect(health.score, 75);
 
     expect(FinanceCalculator.streak(s, now: DateTime(2026, 11, 9)), 5);
   });

@@ -1099,7 +1099,7 @@ class _LoanFormSheetState extends ConsumerState<_LoanFormSheet> {
             label: 'Tenure',
             child: _ReadOnlyValue(
               value: _derivedMonths > 0
-                  ? '${monthsLabel(_derivedMonths)} · ${_derivedMonths} EMIs'
+                  ? '${monthsLabel(_derivedMonths)} · $_derivedMonths EMIs'
                   : 'EMI too low to clear the loan',
             ),
           ),

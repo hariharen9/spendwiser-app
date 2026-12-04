@@ -171,6 +171,8 @@ void main() {
     });
 
     test('uses an imported current outstanding and lender', () {
+      // Legacy shape: `currentOutstanding` is the balance when tracking began,
+      // and `importedPayments` are the payments after that date.
       final loan = loanFromDoc(
         'loan1',
         {
@@ -184,7 +186,7 @@ void main() {
           'type': 'personal',
           'mobileLender': 'Test Bank',
           'emiDay': 5,
-          'currentOutstanding': 175000.0,
+          'currentOutstanding': 189100.0,
           'importedPayments': [
             {
               'date': '2026-10-03',
@@ -206,12 +208,37 @@ void main() {
         now: DateTime(2026, 11, 10),
       );
 
+      // The anchor is honoured and each logged payment reduces the balance by
+      // exactly its principal: 189,100 − 7,000 − 7,100.
       expect(loan.outstanding, closeTo(175000.0, 0.01));
+      expect(loan.anchorBalance, closeTo(189100.0, 0.01));
       expect(loan.lender, 'Test Bank');
       expect(loan.emiDay, 5);
       expect(loan.payments.length, 2);
       expect(loan.payments.first.imported, isTrue);
       expect(loan.payments.last.interest, 1900.0);
+    });
+
+    test('a current-outstanding figure is the anchor, never applied twice', () {
+      // The web app may write a newer balance without any tracking history;
+      // the mapped balance must be exactly that figure.
+      final loan = loanFromDoc(
+        'loan2',
+        {
+          'name': 'Web loan',
+          'loanAmount': 500000,
+          'interestRate': 8,
+          'tenureInMonths': 120,
+          'emi': 6000,
+          'startDate': '2025-06-01',
+          'type': 'home',
+          'currentOutstanding': 432000.0,
+        },
+        paymentDocs: const [],
+        now: DateTime(2026, 11, 10),
+      );
+      expect(loan.outstanding, closeTo(432000.0, 0.01));
+      expect(loan.original, 500000);
     });
   });
 

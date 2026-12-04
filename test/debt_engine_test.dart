@@ -518,4 +518,75 @@ void main() {
       expect(LoanEngine.totals([closed]).open, isEmpty);
     });
   });
+
+  group('dashboard figures', () {
+    test('year buckets split principal and interest and reconcile', () {
+      final loan = _loan(
+        anchor: 500000,
+        rate: 9,
+        emi: 10000,
+        anchorDate: DateTime(2025, 1, 1),
+      );
+      final schedule = LoanEngine.state(loan, now: DateTime(2025, 1, 1)).schedule;
+      final byYear = <int, ({double principal, double interest})>{};
+      for (final e in schedule.entries) {
+        final current = byYear[e.date.year] ?? (principal: 0.0, interest: 0.0);
+        byYear[e.date.year] = (
+          principal: current.principal + e.principal,
+          interest: current.interest + e.interest,
+        );
+      }
+      final principal = byYear.values.fold<double>(0, (s, y) => s + y.principal);
+      final interest = byYear.values.fold<double>(0, (s, y) => s + y.interest);
+      expect(principal, closeTo(500000, 0.5));
+      expect(interest, closeTo(schedule.totalInterest, 0.5));
+      // Early years cost more interest than later years.
+      final years = byYear.keys.toList()..sort();
+      expect(
+        byYear[years.first]!.interest,
+        greaterThan(byYear[years.last]!.interest),
+      );
+    });
+
+    test('EMI calendar puts unpaid backlog in the current month', () {
+      final loan = _loan(
+        anchor: 120000,
+        rate: 0,
+        emi: 10000,
+        emiDay: 5,
+        anchorDate: DateTime(2025, 1, 1),
+      );
+      final now = DateTime(2025, 3, 20);
+      final state = LoanEngine.state(loan, now: now);
+      final due = state.nextEmi!;
+      expect(due.missed, 3); // Jan, Feb, Mar
+      final backlog = (due.missed + 1) * due.amount;
+      expect(backlog, 40000);
+    });
+
+    test('next EMIs across loans are ordered and overdue ones come first', () {
+      final early = _loan(
+        id: 'early',
+        anchor: 10000,
+        emi: 1000,
+        emiDay: 1,
+        anchorDate: DateTime(2025, 3, 1),
+      );
+      final late = _loan(
+        id: 'late',
+        anchor: 10000,
+        emi: 2000,
+        emiDay: 25,
+        anchorDate: DateTime(2025, 3, 1),
+      );
+      final totals = LoanEngine.totals([late, early], now: DateTime(2025, 3, 10));
+      final ordered = [
+        for (final s in totals.open)
+          if (s.nextEmi != null) s,
+      ]..sort((a, b) => a.nextEmi!.days.compareTo(b.nextEmi!.days));
+      expect(ordered.first.loan.id, 'early');
+      expect(ordered.first.nextEmi!.overdue, isTrue);
+      expect(ordered.last.nextEmi!.overdue, isFalse);
+    });
+  });
 }

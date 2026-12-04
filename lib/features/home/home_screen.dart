@@ -31,6 +31,7 @@ import '../../data/models/transaction.dart';
 import '../../data/services/finance_calculator.dart';
 import '../../data/services/shortcut_parser.dart';
 import '../shell/app_module.dart';
+import '../debt/debt_dashboard.dart';
 import '../sms/sms_review_sheet.dart';
 import '../transactions/add_transaction_sheet.dart';
 import 'customize_home_sheet.dart';
@@ -70,6 +71,14 @@ class HomeScreen extends ConsumerWidget {
       HomeWidget.comingUp: _ComingUp(
         snapshot: snapshot,
         onOpen: () => onNavigate(AppModule.calendar),
+      ),
+      HomeWidget.debt: HomeDebtCard(
+        snapshot: snapshot,
+        onOpen: () => onNavigate(AppModule.debt),
+      ),
+      HomeWidget.emis: HomeEmiStrip(
+        snapshot: snapshot,
+        onOpen: () => onNavigate(AppModule.debt),
       ),
       HomeWidget.streak: _StreakAndBuffer(snapshot: snapshot),
       HomeWidget.goals: _GoalsStrip(
