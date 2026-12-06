@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -47,32 +46,18 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
   Widget build(BuildContext context) {
     final c = context.spend;
     final snapshot = ref.watch(financeSnapshotProvider);
+    final subSummary = ref.watch(subscriptionSummaryProvider);
 
-    final subs = snapshot.subscriptions;
-    final activeSubs = subs.where((s) => s.active).toList();
-    final pausedSubs = subs.where((s) => !s.active).toList();
-    // Live days-to-renewal: prefer the stored renewal date (never drifts) and
-    // fall back to the saved day count for records without one.
-    int daysLeft(Subscription s) {
-      final date = s.renewalDate;
-      if (date == null) return s.renewsInDays;
-      return math.max(
-        0,
-        dateOnly(date).difference(dateOnly(DateTime.now())).inDays,
-      );
-    }
+    final subs = subSummary.all;
+    final activeSubs = subSummary.active;
+    final pausedSubs = subSummary.paused;
+    int daysLeft(Subscription s) => SubscriptionSummary.daysLeft(s);
 
-    final monthlyTotal = activeSubs.fold<double>(
-      0,
-      (sum, s) => sum + s.monthlyPrice,
-    );
-    final yearlyTotal = monthlyTotal * 12;
+    final monthlyTotal = subSummary.monthlyTotal;
+    final yearlyTotal = subSummary.yearlyTotal;
 
-    final dueSoonSubs = activeSubs.where((s) => daysLeft(s) <= 7).toList();
-    final dueSoonTotal = dueSoonSubs.fold<double>(
-      0,
-      (sum, s) => sum + s.monthlyPrice,
-    );
+    final dueSoonSubs = subSummary.dueSoon;
+    final dueSoonTotal = subSummary.dueSoonTotal;
 
     // Apply sorting
     final sortedSubs = [...subs];

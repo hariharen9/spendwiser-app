@@ -61,18 +61,13 @@ class _OrbLauncherState extends ConsumerState<OrbLauncher>
 
   String _metric(AppModule module, FinanceSnapshot s) {
     final now = DateTime.now();
-    final runway = FinanceCalculator.cashRunway(
-      s,
-      now: now,
-      excludedAccountIds: ref
-          .read(settingsProvider)
-          .excludedBalanceAccountIds,
-    );
     return switch (module) {
-      AppModule.home =>
-        runway.isShortfall
-            ? 'Shortfall before payday'
-            : '${compactINR(runway.lowestBalance)} runway low',
+      AppModule.home => () {
+          final runway = ref.watch(cashRunwayProvider);
+          return runway.isShortfall
+              ? 'Shortfall before payday'
+              : '${compactINR(runway.lowestBalance)} runway low';
+        }(),
       AppModule.ledger => '${s.transactions.length} entries',
       AppModule.accounts =>
         '${compactINR(s.accounts.where((a) => a.type != AccountType.investments).fold<double>(0, (sum, a) => sum + a.balance))} available',

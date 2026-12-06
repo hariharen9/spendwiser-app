@@ -766,7 +766,7 @@ void _showScan(BuildContext context) {
   showReceiptScannerSheet(context);
 }
 
-class _CashRunwayHero extends StatelessWidget {
+class _CashRunwayHero extends ConsumerWidget {
   const _CashRunwayHero({required this.snapshot, required this.onOpen});
 
   final FinanceSnapshot snapshot;
@@ -775,14 +775,9 @@ class _CashRunwayHero extends StatelessWidget {
   String _money(double value) => '${value < 0 ? '−' : ''}${compactINR(value)}';
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.spend;
-    final runway = FinanceCalculator.cashRunway(
-      snapshot,
-      excludedAccountIds: ProviderScope.containerOf(
-        context,
-      ).read(settingsProvider).excludedBalanceAccountIds,
-    );
+    final runway = ref.watch(cashRunwayProvider);
     final shortfall = runway.isShortfall;
     final noData = snapshot.accounts.isEmpty && snapshot.transactions.isEmpty;
     final tight = !shortfall && runway.lowestBalance < runway.dailySpend * 7;

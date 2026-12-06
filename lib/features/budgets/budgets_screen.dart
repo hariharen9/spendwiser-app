@@ -43,27 +43,15 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
     final snapshot = ref.watch(financeSnapshotProvider);
     final month = _month;
     final budgets = snapshot.budgets;
-    final categoryLimit = budgets.fold<double>(0, (sum, b) => sum + b.limit);
-    final limit = snapshot.totalBudgetLimit;
-    final spent = snapshot.hasTotalBudget
-        ? snapshot.expensesIn(month)
-        : budgets.fold<double>(
-            0,
-            (sum, b) => sum + snapshot.spentIn(b.category, month),
-          );
-    final left = limit - spent;
-    final income = snapshot.flow(month).income;
-    final daysLeft = daysLeftInMonth(month);
-    final history = [
-      for (var k = 5; k >= 0; k--)
-        snapshot.hasTotalBudget
-            ? snapshot.expensesIn(DateTime(month.year, month.month - k, 1))
-            : snapshot.flow(DateTime(month.year, month.month - k, 1)).expense,
-    ];
-    final historyLabels = [
-      for (var k = 5; k >= 0; k--)
-        monthShort[DateTime(month.year, month.month - k, 1).month - 1],
-    ];
+    final overview = ref.watch(budgetOverviewProvider(month));
+    final categoryLimit = overview.categoryLimit;
+    final limit = overview.limit;
+    final spent = overview.spent;
+    final left = overview.left;
+    final income = overview.income;
+    final daysLeft = overview.daysLeft;
+    final history = overview.history;
+    final historyLabels = overview.historyLabels;
     return ScreenScroll(
       children: [
         PageHeader(

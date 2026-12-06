@@ -32,6 +32,7 @@ import '../../data/repositories/i_transaction_repository.dart';
 import '../../data/repositories/i_subscription_repository.dart';
 import '../../data/persistence/ai_key_vault.dart';
 import '../../data/persistence/hive_persistence.dart';
+export 'derived_providers.dart';
 export 'security_provider.dart';
 
 /// Returns the already-open Hive box for [name], or null in tests / not yet
@@ -113,12 +114,6 @@ Future<Map<String, dynamic>> exportBackup() async {
   final firestore = FirebaseFirestore.instance;
   final refs = FirestoreRefs(firestore, user.uid);
   final profile = FirestoreUserProfileRepository(refs);
-  await profile.loadOnce();
-  final userSnap = await refs.user.get();
-  final userData = userSnap.data() ?? const <String, dynamic>{};
-  final currency = (userData['currency'] as String?) ?? '₹';
-  final fontPreference =
-      (userData['fontPreference'] as String?) ?? 'Montserrat';
 
   Future<List<Map<String, dynamic>>> rows(
     CollectionReference<Map<String, dynamic>> collection,
@@ -130,40 +125,71 @@ Future<Map<String, dynamic>> exportBackup() async {
     }).toList();
   }
 
-  final transactions = await rows(refs.transactions);
-  final accounts = await rows(refs.accounts);
-  final budgets = await rows(refs.budgets);
-  final goals = await rows(refs.goals);
-  final loans = await rows(refs.loans);
-  final recurring = await rows(refs.recurring);
-  final shortcuts = await rows(refs.shortcuts);
-  final pending = await rows(refs.user.collection('pending_transactions'));
-  final participants = await rows(refs.participants);
-  final groups = await rows(refs.splitGroups);
+  final (
+    _,
+    userSnap,
+    totalBudgetSnap,
+    transactions,
+    accounts,
+    budgets,
+    goals,
+    loans,
+  ) = await (
+    profile.loadOnce(),
+    refs.user.get(),
+    refs.totalBudget.get(),
+    rows(refs.transactions),
+    rows(refs.accounts),
+    rows(refs.budgets),
+    rows(refs.goals),
+    rows(refs.loans),
+  ).wait;
+
+  final (
+    recurring,
+    shortcuts,
+    pending,
+    participants,
+    groups,
+  ) = await (
+    rows(refs.recurring),
+    rows(refs.shortcuts),
+    rows(refs.user.collection('pending_transactions')),
+    rows(refs.participants),
+    rows(refs.splitGroups),
+  ).wait;
+
+  final userData = userSnap.data() ?? const <String, dynamic>{};
+  final currency = (userData['currency'] as String?) ?? '₹';
+  final fontPreference =
+      (userData['fontPreference'] as String?) ?? 'Montserrat';
 
   final groupExpenses = <Map<String, dynamic>>[];
   final groupSettlements = <Map<String, dynamic>>[];
-  for (final group in groups) {
-    final groupId = '${group['id']}';
-    final expenseSnapshot = await refs.expenses(groupId).get();
-    for (final doc in expenseSnapshot.docs) {
-      groupExpenses.add({
-        'groupId': groupId,
-        'docId': doc.id,
-        'data': jsonSafe(doc.data()),
-      });
-    }
-    final settlementSnapshot = await refs.settledPayments(groupId).get();
-    for (final doc in settlementSnapshot.docs) {
-      groupSettlements.add({
-        'groupId': groupId,
-        'docId': doc.id,
-        'data': jsonSafe(doc.data()),
-      });
-    }
-  }
+  await Future.wait(
+    groups.map((group) async {
+      final groupId = '${group['id']}';
+      final (expenseSnapshot, settlementSnapshot) = await (
+        refs.expenses(groupId).get(),
+        refs.settledPayments(groupId).get(),
+      ).wait;
+      for (final doc in expenseSnapshot.docs) {
+        groupExpenses.add({
+          'groupId': groupId,
+          'docId': doc.id,
+          'data': jsonSafe(doc.data()),
+        });
+      }
+      for (final doc in settlementSnapshot.docs) {
+        groupSettlements.add({
+          'groupId': groupId,
+          'docId': doc.id,
+          'data': jsonSafe(doc.data()),
+        });
+      }
+    }),
+  );
 
-  final totalBudgetSnap = await refs.totalBudget.get();
   final totalBudgetData = totalBudgetSnap.exists
       ? jsonSafe(totalBudgetSnap.data())
       : null;
