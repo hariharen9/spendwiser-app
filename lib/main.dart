@@ -15,7 +15,6 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
   await NotificationsService.init();
-  await NotificationsService.requestPermissions();
   await Hive.initFlutter();
   await Hive.openBox<String>('finance');
   await Hive.openBox<String>('settings');

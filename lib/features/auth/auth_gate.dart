@@ -110,6 +110,12 @@ class _SignedInState extends ConsumerState<_SignedIn> {
     if (store != null) await store.ready;
   }
 
+  void _retry() {
+    setState(() {
+      _bootstrap = _run();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<void>(
@@ -119,7 +125,11 @@ class _SignedInState extends ConsumerState<_SignedIn> {
           return const _BootScreen();
         }
         if (snapshot.hasError) {
-          return _BootScreen(message: '${snapshot.error}');
+          return _BootScreen(
+            message: '${snapshot.error}',
+            onRetry: _retry,
+            onSignOut: () => ref.read(authServiceProvider).signOut(),
+          );
         }
         return const AppShell();
       },
@@ -128,12 +138,19 @@ class _SignedInState extends ConsumerState<_SignedIn> {
 }
 
 class _BootScreen extends StatelessWidget {
-  const _BootScreen({this.message});
+  const _BootScreen({this.message, this.onRetry, this.onSignOut});
 
   final String? message;
+  final VoidCallback? onRetry;
+  final VoidCallback? onSignOut;
 
   @override
   Widget build(BuildContext context) {
-    return BrandSplash(still: true, message: message);
+    return BrandSplash(
+      still: true,
+      message: message,
+      onRetry: onRetry,
+      onSignOut: onSignOut,
+    );
   }
 }

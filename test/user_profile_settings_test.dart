@@ -100,7 +100,8 @@ void main() {
       expect(reloaded.reminderHour, settings.reminderHour);
       expect(reloaded.reminderMinute, settings.reminderMinute);
       expect(reloaded.aiProvider, settings.aiProvider);
-      expect(reloaded.aiApiKey, settings.aiApiKey);
+      // API keys are device-local and intentionally excluded from Firestore sync.
+      expect(reloaded.aiApiKey, isEmpty);
       expect(reloaded.aiModel, settings.aiModel);
       expect(
         reloaded.excludedBalanceAccountIds,

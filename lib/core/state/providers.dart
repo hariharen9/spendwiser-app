@@ -30,6 +30,7 @@ import '../../data/repositories/i_shortcut_repository.dart';
 import '../../data/repositories/i_split_repository.dart';
 import '../../data/repositories/i_transaction_repository.dart';
 import '../../data/repositories/i_subscription_repository.dart';
+import '../../data/persistence/ai_key_vault.dart';
 import '../../data/persistence/hive_persistence.dart';
 export 'security_provider.dart';
 
@@ -184,7 +185,8 @@ Future<Map<String, dynamic>> exportBackup() async {
     'userDoc': userDoc,
   };
   final userCategories = profile.current.categories.keys.toList();
-  final mobileSettings = profile.current.toJson();
+  final mobileSettings = Map<String, dynamic>.from(profile.current.toJson())
+    ..remove('aiApiKey');
   final themePreference = profile.current.isDark ? 'dark' : 'light';
   final billSplitting = <String, dynamic>{
     'participants': participants,
@@ -437,25 +439,44 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final profile = ref.watch(userProfileRepositoryProvider);
     if (profile == null) {
       final persisted = loadPersistedSettings();
-      AppColors.dynamicCategories = Map.of(persisted.categories);
-      return persisted;
+      final localKey = AiKeyVault.read();
+      final resolved = localKey.isNotEmpty
+          ? persisted.copyWith(aiApiKey: localKey)
+          : persisted;
+      if (localKey.isEmpty && persisted.aiApiKey.isNotEmpty) {
+        AiKeyVault.migrateIfEmpty(persisted.aiApiKey);
+      }
+      AppColors.dynamicCategories = Map.of(resolved.categories);
+      return resolved;
     }
     final subscription = profile.watch().listen((next) {
-      state = next;
-      AppColors.dynamicCategories = Map.of(next.categories);
+      final localKey = AiKeyVault.read();
+      final resolved = localKey.isNotEmpty
+          ? next.copyWith(aiApiKey: localKey)
+          : next;
+      state = resolved;
+      AppColors.dynamicCategories = Map.of(resolved.categories);
     });
     ref.onDispose(subscription.cancel);
-    return profile.current;
+    final current = profile.current;
+    final localKey = AiKeyVault.read();
+    return localKey.isNotEmpty
+        ? current.copyWith(aiApiKey: localKey)
+        : current;
   }
 
   void update(AppSettings next) {
+    if (next.aiApiKey != state.aiApiKey) {
+      AiKeyVault.write(next.aiApiKey);
+    }
     state = next;
     AppColors.dynamicCategories = Map.of(next.categories);
+    final sanitized = next.copyWith(aiApiKey: '');
     final profile = ref.read(userProfileRepositoryProvider);
     if (profile != null) {
-      profile.save(next);
+      profile.save(sanitized);
     } else {
-      ref.read(settingsRepositoryProvider).save(next);
+      ref.read(settingsRepositoryProvider).save(sanitized);
     }
   }
 

@@ -9,11 +9,19 @@ import 'atmosphere_background.dart';
 const _coinGold = Color(0xFFFFCE52);
 
 class BrandSplash extends StatefulWidget {
-  const BrandSplash({super.key, this.still = false, this.message});
+  const BrandSplash({
+    super.key,
+    this.still = false,
+    this.message,
+    this.onRetry,
+    this.onSignOut,
+  });
 
   /// Skips the intro and holds the final frame for internal boot screens.
   final bool still;
   final String? message;
+  final VoidCallback? onRetry;
+  final VoidCallback? onSignOut;
 
   @override
   State<BrandSplash> createState() => _BrandSplashState();
@@ -216,14 +224,48 @@ class _BrandSplashState extends State<BrandSplash>
                             ),
                           ),
                         ),
-                        if (widget.message != null)
+                        if (widget.message != null ||
+                            widget.onRetry != null ||
+                            widget.onSignOut != null)
                           Positioned(
                             top: centerY + 196,
                             left: 28,
                             right: 28,
                             child: Opacity(
                               opacity: tag,
-                              child: _SplashMessage(message: widget.message!),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (widget.message != null)
+                                    _SplashMessage(message: widget.message!),
+                                  if (widget.onRetry != null ||
+                                      widget.onSignOut != null) ...[
+                                    const SizedBox(height: 14),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        if (widget.onRetry != null)
+                                          TextButton(
+                                            onPressed: widget.onRetry,
+                                            style: TextButton.styleFrom(
+                                              foregroundColor: c.ac,
+                                            ),
+                                            child: const Text('Retry'),
+                                          ),
+                                        if (widget.onSignOut != null)
+                                          TextButton(
+                                            onPressed: widget.onSignOut,
+                                            style: TextButton.styleFrom(
+                                              foregroundColor: c.mu,
+                                            ),
+                                            child: const Text('Sign out'),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
                           ),
                         Positioned(

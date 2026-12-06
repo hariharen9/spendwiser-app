@@ -91,6 +91,9 @@ class _AppShellState extends ConsumerState<AppShell>
     NotificationsService.pendingPayload.addListener(_handlePendingPayload);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _handlePendingPayload();
+      if (ref.read(settingsProvider).onboardingSeen) {
+        NotificationsService.requestPermissions();
+      }
       final shouldOpenSms = await SmsInbox.checkOpenSmsReview();
       if (shouldOpenSms && mounted) {
         _handleOpenSmsReview();

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../features/shell/app_module.dart';
 import '../models/app_settings.dart';
+import '../persistence/ai_key_vault.dart';
 import 'firestore_mappers.dart';
 import 'firestore_refs.dart';
 import 'firestore_utils.dart';
@@ -204,7 +205,15 @@ class FirestoreUserProfileRepository {
         (p) => p.name == asString(mobilePrefs['aiProvider'], 'none'),
         orElse: () => AiProvider.none,
       ),
-      aiApiKey: asString(mobilePrefs['aiApiKey']),
+      aiApiKey: () {
+        final local = AiKeyVault.read();
+        if (local.isNotEmpty) return local;
+        final legacy = asString(mobilePrefs['aiApiKey']);
+        if (legacy.isNotEmpty) {
+          AiKeyVault.migrateIfEmpty(legacy);
+        }
+        return legacy;
+      }(),
       aiModel: asString(mobilePrefs['aiModel']),
       excludedBalanceAccountIds: asStringList(
         mobilePrefs['excludedBalanceAccountIds'],
@@ -268,7 +277,6 @@ class FirestoreUserProfileRepository {
         (key, value) => MapEntry(key, value.toARGB32()),
       ),
       'aiProvider': settings.aiProvider.name,
-      'aiApiKey': settings.aiApiKey,
       'aiModel': settings.aiModel,
       'excludedBalanceAccountIds': settings.excludedBalanceAccountIds,
     },
