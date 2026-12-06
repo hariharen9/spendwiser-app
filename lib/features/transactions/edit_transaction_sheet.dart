@@ -13,6 +13,7 @@ import '../../core/widgets/app_select.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/field_label.dart';
 import '../../data/models/transaction.dart';
+import '../../data/persistence/merchant_category_memory.dart';
 
 Future<void> showEditTransactionSheet(
   BuildContext context,
@@ -100,6 +101,9 @@ class _EditTransactionSheetState extends ConsumerState<_EditTransactionSheet> {
       clearCard: !isCard,
     );
     await ref.read(transactionRepositoryProvider).updateTransaction(updated);
+    if (!_income && _category != _original.category) {
+      await MerchantCategoryMemory.learn(updated.merchant, _category);
+    }
     if (!mounted) return;
     Navigator.of(context).pop();
     ref.read(toastProvider.notifier).show('Saved');

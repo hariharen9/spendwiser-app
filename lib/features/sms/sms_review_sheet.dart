@@ -18,6 +18,7 @@ import '../../core/widgets/app_select.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/section_caption.dart';
 import '../../core/widgets/segmented_control.dart';
+import '../../data/persistence/merchant_category_memory.dart';
 import '../../data/sms/sms_inbox.dart';
 import '../home/services/capture_parser.dart';
 import '../insights/services/ask_ai_client.dart';
@@ -532,6 +533,10 @@ class _SmsItemSheetState extends ConsumerState<_SmsItemSheet> {
       ref.read(toastProvider.notifier).show('Could not add the transaction');
       return;
     }
+    if (!_income) {
+      await MerchantCategoryMemory.learn(name, _category);
+    }
+    if (!mounted) return;
     Navigator.of(context).pop();
     ref.read(toastProvider.notifier).show('Added ${rupee(value)} to ledger');
   }

@@ -1,3 +1,4 @@
+import '../persistence/merchant_category_memory.dart';
 import 'sms_inbox.dart';
 
 class ParsedBankSms {
@@ -401,6 +402,8 @@ abstract final class BankSmsParser {
   }
 
   static String _categoryFor(String merchant) {
+    final learned = MerchantCategoryMemory.lookup(merchant);
+    if (learned != null) return learned;
     final lower = merchant.toLowerCase();
     for (final entry in _merchantCategories.entries) {
       if (lower.contains(entry.key)) return entry.value;

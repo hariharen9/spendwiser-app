@@ -1,4 +1,4 @@
-﻿part of '../home_screen.dart';
+part of '../home_screen.dart';
 
 class _CashRunwayHero extends ConsumerWidget {
   const _CashRunwayHero({required this.snapshot, required this.onOpen});
@@ -238,14 +238,40 @@ class _RunwayDivider extends StatelessWidget {
   }
 }
 
-class _ComingUp extends StatelessWidget {
+class _ComingUp extends ConsumerWidget {
   const _ComingUp({required this.snapshot, required this.onOpen});
 
   final FinanceSnapshot snapshot;
   final VoidCallback onOpen;
 
+  Future<void> _logDueSubscription(
+    BuildContext context,
+    WidgetRef ref,
+    BillItem bill,
+  ) async {
+    Haptics.light();
+    final repo = ref.read(transactionRepositoryProvider);
+    final now = DateTime.now();
+    final tx = await repo.addTransaction(
+      TransactionDraft(
+        merchant: bill.name,
+        category: 'Bills',
+        amount: -bill.amount,
+        date: DateTime(now.year, now.month, now.day, 12),
+        addedAt: now,
+        note: 'Subscription due',
+      ),
+    );
+    if (!context.mounted) return;
+    ref.read(toastProvider.notifier).show(
+          'Logged ${bill.name} · ${rupee(bill.amount)}',
+          undoLabel: 'Undo',
+          onUndo: () => repo.deleteTransaction(tx.id),
+        );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.spend;
     final bills = FinanceCalculator.bills(snapshot)
         .where((b) => b.days <= 14)
@@ -267,10 +293,17 @@ class _ComingUp extends StatelessWidget {
           )
         else
           BleedRow(
-            height: 104,
+            height: 108,
             alignment: CrossAxisAlignment.stretch,
             children: [
-              for (final bill in bills) _BillCard(bill: bill, onTap: onOpen),
+              for (final bill in bills)
+                _BillCard(
+                  bill: bill,
+                  onTap: onOpen,
+                  onLog: bill.kind == BillKind.subscription && bill.days <= 0
+                      ? () => _logDueSubscription(context, ref, bill)
+                      : null,
+                ),
             ],
           ),
       ],
@@ -279,10 +312,15 @@ class _ComingUp extends StatelessWidget {
 }
 
 class _BillCard extends StatelessWidget {
-  const _BillCard({required this.bill, required this.onTap});
+  const _BillCard({
+    required this.bill,
+    required this.onTap,
+    this.onLog,
+  });
 
   final BillItem bill;
   final VoidCallback onTap;
+  final VoidCallback? onLog;
 
   @override
   Widget build(BuildContext context) {
@@ -290,7 +328,7 @@ class _BillCard extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       child: Container(
-        width: 112,
+        width: 120,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: c.c1,
@@ -301,9 +339,43 @@ class _BillCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              bill.relativeLabel,
-              style: AppTypography.sans(size: 12, color: c.mu),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    bill.relativeLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.sans(
+                      size: 11.5,
+                      color: bill.days <= 0 ? c.co : c.mu,
+                    ),
+                  ),
+                ),
+                if (onLog != null)
+                  GestureDetector(
+                    onTap: onLog,
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.ac.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Log',
+                        style: AppTypography.sans(
+                          size: 10,
+                          color: c.ac,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 8),
             Text(
