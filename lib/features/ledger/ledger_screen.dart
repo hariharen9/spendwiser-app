@@ -118,6 +118,16 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
               .where((t) => t.amount < 0 && t.category != 'Transfer')
               .fold<double>(0, (sum, t) => sum - t.amount);
 
+    final categoryTotals = <String, double>{};
+    if (!isCalendar) {
+      for (final t in filtered) {
+        if (t.amount < 0 && t.category != 'Transfer') {
+          categoryTotals[t.category] =
+              (categoryTotals[t.category] ?? 0) + (-t.amount);
+        }
+      }
+    }
+
     return ScreenScroll(
       children: [
         PageHeader(
@@ -133,78 +143,113 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
             }),
           ),
         ),
-        _LedgerFlowHero(income: income, expense: expense),
-        if (isCalendar) ...[
-          MonthNavigator(
-            month: month,
-            onPrevious: () => setState(() => _monthOffset++),
-            onNext: _monthOffset == 0
-                ? null
-                : () => setState(() => _monthOffset--),
-            canGoNext: _monthOffset > 0,
+        _LedgerFlowHero(
+          income: income,
+          expense: expense,
+          activeType: isCalendar ? 'all' : _type,
+          categoryTotals: categoryTotals,
+          onToggleType: isCalendar
+              ? null
+              : (type) {
+                  Haptics.selection();
+                  setState(() => _type = _type == type ? 'all' : type);
+                },
+        ),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.02),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
           ),
-          const SizedBox(height: 10),
-          _CalendarView(
-            snapshot: snapshot,
-            month: month,
-            selectedDay: _day,
-            onSelect: (day) => setState(() => _day = day),
-          ),
-        ] else ...[
-          _searchBar(context, snapshot),
-          const SizedBox(height: 10),
-          _quickChips(context),
-          if (_activeFilterCount > 0) ...[
-            const SizedBox(height: 8),
-            _activeFilters(context, snapshot),
-          ],
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Text(
-                '${filtered.length} transaction${filtered.length == 1 ? '' : 's'}',
-                style: AppTypography.sans(size: 12, color: c.mu),
-              ),
-              const Spacer(),
-              SizedBox(
-                width: 170,
-                child: AppSelect<String>(
-                  value: _sort,
-                  options: _sortOptions,
-                  onChanged: (value) => setState(() => _sort = value ?? 'new'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (filtered.isEmpty)
-            EmptyState(
-              title: 'No transactions match',
-              message: 'Try a wider range or clear a filter.',
-              actionLabel: _activeFilterCount > 0
-                  ? 'Clear filters'
-                  : 'Add transaction',
-              onAction: _activeFilterCount > 0
-                  ? _clearFilters
-                  : () => showAddTransactionSheet(context),
-            )
-          else if (_sort == 'new' || _sort == 'old')
-            ..._grouped(context, filtered)
-          else
-            AppCard(
-              child: Column(
-                children: [
-                  for (var i = 0; i < filtered.length; i++)
-                    TransactionRow(
-                      transaction: filtered[i],
-                      showDivider: i < filtered.length - 1,
-                      onTap: () =>
-                          showEditTransactionSheet(context, filtered[i].id),
+          child: KeyedSubtree(
+            key: ValueKey(isCalendar ? 'calendar' : 'list'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (isCalendar) ...[
+                  MonthNavigator(
+                    month: month,
+                    onPrevious: () => setState(() => _monthOffset++),
+                    onNext: _monthOffset == 0
+                        ? null
+                        : () => setState(() => _monthOffset--),
+                    canGoNext: _monthOffset > 0,
+                  ),
+                  const SizedBox(height: 10),
+                  _CalendarView(
+                    snapshot: snapshot,
+                    month: month,
+                    selectedDay: _day,
+                    onSelect: (day) => setState(() => _day = day),
+                  ),
+                ] else ...[
+                  _searchBar(context, snapshot),
+                  const SizedBox(height: 10),
+                  _quickChips(context),
+                  if (_activeFilterCount > 0) ...[
+                    const SizedBox(height: 8),
+                    _activeFilters(context, snapshot),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text(
+                        '${filtered.length} transaction${filtered.length == 1 ? '' : 's'}',
+                        style: AppTypography.sans(size: 12, color: c.mu),
+                      ),
+                      const Spacer(),
+                      SizedBox(
+                        width: 170,
+                        child: AppSelect<String>(
+                          value: _sort,
+                          options: _sortOptions,
+                          onChanged: (value) =>
+                              setState(() => _sort = value ?? 'new'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (filtered.isEmpty)
+                    EmptyState(
+                      title: 'No transactions match',
+                      message: 'Try a wider range or clear a filter.',
+                      actionLabel: _activeFilterCount > 0
+                          ? 'Clear filters'
+                          : 'Add transaction',
+                      onAction: _activeFilterCount > 0
+                          ? _clearFilters
+                          : () => showAddTransactionSheet(context),
+                    )
+                  else if (_sort == 'new' || _sort == 'old')
+                    ..._grouped(context, filtered)
+                  else
+                    AppCard(
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < filtered.length; i++)
+                            _swipeableRow(
+                              context,
+                              filtered[i],
+                              showDate: true,
+                              showDivider: i < filtered.length - 1,
+                            ),
+                        ],
+                      ),
                     ),
                 ],
-              ),
+              ],
             ),
-        ],
+          ),
+        ),
       ],
     );
   }
@@ -223,6 +268,8 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
       alignment: Alignment.center,
       child: Row(
         children: [
+          SpendIcon('search', size: 16, color: c.mu),
+          const SizedBox(width: 10),
           Expanded(
             child: TextField(
               controller: _search,
@@ -238,6 +285,17 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
               ),
             ),
           ),
+          if (_query.isNotEmpty)
+            GestureDetector(
+              onTap: () {
+                _search.clear();
+                setState(() => _query = '');
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Icon(Icons.close_rounded, size: 16, color: c.mu),
+              ),
+            ),
           _LedgerToolIcon(
             icon: 'filter',
             onTap: () => _showFilters(context),
@@ -831,6 +889,44 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
     return list;
   }
 
+  Widget _swipeableRow(
+    BuildContext context,
+    Transaction tx, {
+    required bool showDate,
+    required bool showDivider,
+  }) {
+    final c = context.spend;
+    return Dismissible(
+      key: ValueKey('tx-${tx.id}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 16),
+        decoration: BoxDecoration(
+          color: c.co.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(Icons.delete_outline_rounded, color: c.co, size: 20),
+      ),
+      onDismissed: (_) {
+        Haptics.medium();
+        final repo = ref.read(transactionRepositoryProvider);
+        repo.deleteTransaction(tx.id);
+        ref.read(toastProvider.notifier).show(
+              'Deleted ${tx.merchant}',
+              undoLabel: 'Undo',
+              onUndo: () => repo.restoreTransaction(tx),
+            );
+      },
+      child: TransactionRow(
+        transaction: tx,
+        showDate: showDate,
+        showDivider: showDivider,
+        onTap: () => showEditTransactionSheet(context, tx.id),
+      ),
+    );
+  }
+
   List<Widget> _grouped(BuildContext context, List<Transaction> items) {
     final c = context.spend;
     final groups = <String, List<Transaction>>{};
@@ -857,11 +953,11 @@ class _LedgerScreenState extends ConsumerState<LedgerScreen> {
           child: Column(
             children: [
               for (var i = 0; i < entry.value.length; i++)
-                TransactionRow(
-                  transaction: entry.value[i],
+                _swipeableRow(
+                  context,
+                  entry.value[i],
+                  showDate: false,
                   showDivider: i < entry.value.length - 1,
-                  onTap: () =>
-                      showEditTransactionSheet(context, entry.value[i].id),
                 ),
             ],
           ),
@@ -1195,10 +1291,16 @@ class _LedgerFlowHero extends StatelessWidget {
   const _LedgerFlowHero({
     required this.income,
     required this.expense,
+    this.activeType = 'all',
+    this.categoryTotals = const {},
+    this.onToggleType,
   });
 
   final double income;
   final double expense;
+  final String activeType;
+  final Map<String, double> categoryTotals;
+  final ValueChanged<String>? onToggleType;
 
   static const _incomeGreen = Color(0xFF22C55E);
   static const _expenseRed = Color(0xFFEF4444);
@@ -1213,6 +1315,11 @@ class _LedgerFlowHero extends StatelessWidget {
     final savingsPercent =
         income > 0 ? ((income - expense) / income * 100).round() : 0;
 
+    final sortedCats = categoryTotals.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final topCats = sortedCats.take(4).toList();
+    final catSum = sortedCats.fold<double>(0, (s, e) => s + e.value);
+
     return AppCard(
       margin: const EdgeInsets.only(top: 10, bottom: 10),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -1222,107 +1329,203 @@ class _LedgerFlowHero extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Row(
-                  children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: _incomeGreen.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.arrow_downward_rounded,
-                          size: 18,
-                          color: _incomeGreen,
-                        ),
-                      ),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onToggleType == null ? null : () => onToggleType!('in'),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'INCOME',
-                            style: AppTypography.sans(
-                              size: 10,
-                              weight: FontWeight.w600,
-                              letterSpacing: 1.1,
-                              color: c.mu,
-                            ),
+                    decoration: BoxDecoration(
+                      color: activeType == 'in'
+                          ? _incomeGreen.withValues(alpha: 0.1)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                      border: activeType == 'in'
+                          ? Border.all(
+                              color: _incomeGreen.withValues(alpha: 0.45),
+                            )
+                          : null,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: _incomeGreen.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          const SizedBox(height: 1),
-                          AnimatedAmount(
-                            value: income,
-                            style: AppTypography.serif(
-                              size: 22,
+                          child: const Center(
+                            child: Icon(
+                              Icons.arrow_downward_rounded,
+                              size: 18,
                               color: _incomeGreen,
-                              letterSpacing: -0.5,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'INCOME',
+                                style: AppTypography.sans(
+                                  size: 10,
+                                  weight: FontWeight.w600,
+                                  letterSpacing: 1.1,
+                                  color: c.mu,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                              AnimatedAmount(
+                                value: income,
+                                style: AppTypography.serif(
+                                  size: 22,
+                                  color: _incomeGreen,
+                                  letterSpacing: -0.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
               Container(
                 height: 34,
                 width: 1,
                 color: c.ln,
-                margin: const EdgeInsets.symmetric(horizontal: 8),
+                margin: const EdgeInsets.symmetric(horizontal: 6),
               ),
               Expanded(
-                child: Row(
-                  children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: _expenseRed.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.arrow_upward_rounded,
-                          size: 18,
-                          color: _expenseRed,
-                        ),
-                      ),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap:
+                      onToggleType == null ? null : () => onToggleType!('out'),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'EXPENSE',
-                            style: AppTypography.sans(
-                              size: 10,
-                              weight: FontWeight.w600,
-                              letterSpacing: 1.1,
-                              color: c.mu,
-                            ),
+                    decoration: BoxDecoration(
+                      color: activeType == 'out'
+                          ? _expenseRed.withValues(alpha: 0.1)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                      border: activeType == 'out'
+                          ? Border.all(
+                              color: _expenseRed.withValues(alpha: 0.45),
+                            )
+                          : null,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: _expenseRed.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          const SizedBox(height: 1),
-                          AnimatedAmount(
-                            value: expense,
-                            style: AppTypography.serif(
-                              size: 22,
+                          child: const Center(
+                            child: Icon(
+                              Icons.arrow_upward_rounded,
+                              size: 18,
                               color: _expenseRed,
-                              letterSpacing: -0.5,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'EXPENSE',
+                                style: AppTypography.sans(
+                                  size: 10,
+                                  weight: FontWeight.w600,
+                                  letterSpacing: 1.1,
+                                  color: c.mu,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                              AnimatedAmount(
+                                value: expense,
+                                style: AppTypography.serif(
+                                  size: 22,
+                                  color: _expenseRed,
+                                  letterSpacing: -0.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ],
           ),
+          if (catSum > 0 && topCats.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: SizedBox(
+                height: 5,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < sortedCats.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 2),
+                      Expanded(
+                        flex: math.max(
+                          1,
+                          (sortedCats[i].value / catSum * 1000).round(),
+                        ),
+                        child: ColoredBox(
+                          color: AppColors.category(sortedCats[i].key),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              children: [
+                for (final entry in topCats)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: AppColors.category(entry.key),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${entry.key} ${(entry.value / catSum * 100).round()}%',
+                        style: AppTypography.sans(size: 10.5, color: c.mu),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 14),
           ClipRRect(
             borderRadius: BorderRadius.circular(3),
