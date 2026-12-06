@@ -2,49 +2,155 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/state/providers.dart';
+import '../../../core/utils/currency_formatter.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/app_typography.dart';
 
 class DonutSegment {
-  const DonutSegment({required this.value, required this.color});
+  const DonutSegment({required this.value, required this.color, this.label});
   final double value;
   final Color color;
+  final String? label;
 }
 
-class DonutChart extends StatelessWidget {
+class DonutChart extends StatefulWidget {
   const DonutChart({
     super.key,
     required this.segments,
     required this.size,
     this.strokeWidth = 20,
     this.child,
+    this.onSelect,
   });
 
   final List<DonutSegment> segments;
   final double size;
   final double strokeWidth;
   final Widget? child;
+  final ValueChanged<int?>? onSelect;
+
+  @override
+  State<DonutChart> createState() => _DonutChartState();
+}
+
+class _DonutChartState extends State<DonutChart> {
+  int? _selectedIndex;
+
+  void _handleTap(Offset localPosition) {
+    final total = widget.segments.fold<double>(
+      0,
+      (sum, s) => sum + math.max(0, s.value),
+    );
+    if (total <= 0) return;
+
+    final center = Offset(widget.size / 2, widget.size / 2);
+    final dx = localPosition.dx - center.dx;
+    final dy = localPosition.dy - center.dy;
+    final dist = math.sqrt(dx * dx + dy * dy);
+    final outer = widget.size / 2 + 8;
+    final inner = math.max(0.0, widget.size / 2 - widget.strokeWidth - 10);
+    if (dist < inner || dist > outer) {
+      if (_selectedIndex != null) {
+        setState(() => _selectedIndex = null);
+        widget.onSelect?.call(null);
+      }
+      return;
+    }
+
+    var angle = math.atan2(dy, dx) + math.pi / 2;
+    if (angle < 0) angle += 2 * math.pi;
+
+    var start = 0.0;
+    int? hit;
+    for (var i = 0; i < widget.segments.length; i++) {
+      final sweep = (math.max(0, widget.segments[i].value) / total) * 2 * math.pi;
+      if (sweep <= 0) continue;
+      if (angle >= start && angle <= start + sweep) {
+        hit = i;
+        break;
+      }
+      start += sweep;
+    }
+
+    if (hit == null) return;
+    Haptics.selection();
+    final next = _selectedIndex == hit ? null : hit;
+    setState(() => _selectedIndex = next);
+    widget.onSelect?.call(next);
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(
-            child: CustomPaint(
-              painter: DonutPainter(
-                segments: segments,
-                trackColor: c.c2,
-                strokeWidth: strokeWidth,
-              ),
+    final selected = (_selectedIndex != null &&
+            _selectedIndex! < widget.segments.length)
+        ? widget.segments[_selectedIndex!]
+        : null;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (details) => _handleTap(details.localPosition),
+          child: SizedBox(
+            width: widget.size,
+            height: widget.size,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: DonutPainter(
+                      segments: widget.segments,
+                      trackColor: c.c2,
+                      strokeWidth: widget.strokeWidth,
+                      selectedIndex: _selectedIndex,
+                    ),
+                  ),
+                ),
+                ?widget.child,
+              ],
             ),
           ),
-          ?child,
+        ),
+        if (selected != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: c.c2,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: selected.color.withValues(alpha: 0.6)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: selected.color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  selected.label != null
+                      ? '${selected.label} · ${compactINR(selected.value)}'
+                      : compactINR(selected.value),
+                  style: AppTypography.sans(
+                    size: 11,
+                    color: c.tx,
+                    weight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
-      ),
+      ],
     );
   }
 }
@@ -54,11 +160,13 @@ class DonutPainter extends CustomPainter {
     required this.segments,
     required this.trackColor,
     required this.strokeWidth,
+    this.selectedIndex,
   });
 
   final List<DonutSegment> segments;
   final Color trackColor;
   final double strokeWidth;
+  final int? selectedIndex;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -82,9 +190,12 @@ class DonutPainter extends CustomPainter {
     }
 
     var start = -math.pi / 2;
-    for (final segment in segments) {
+    for (var i = 0; i < segments.length; i++) {
+      final segment = segments[i];
       final sweep = (math.max(0, segment.value) / total) * 2 * math.pi;
       if (sweep <= 0) continue;
+      final isSelected = selectedIndex == i;
+      final dimmed = selectedIndex != null && !isSelected;
       final gap = 0.018;
       canvas.drawArc(
         rect,
@@ -93,19 +204,35 @@ class DonutPainter extends CustomPainter {
         false,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth
+          ..strokeWidth = isSelected ? strokeWidth + 3 : strokeWidth
           ..strokeCap = StrokeCap.butt
-          ..color = segment.color,
+          ..color = dimmed
+              ? segment.color.withValues(alpha: 0.35)
+              : segment.color,
       );
       start += sweep;
     }
   }
 
   @override
-  bool shouldRepaint(covariant DonutPainter oldDelegate) => true;
+  bool shouldRepaint(covariant DonutPainter oldDelegate) {
+    if (oldDelegate.trackColor != trackColor ||
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.selectedIndex != selectedIndex ||
+        oldDelegate.segments.length != segments.length) {
+      return true;
+    }
+    for (var i = 0; i < segments.length; i++) {
+      if (oldDelegate.segments[i].value != segments[i].value ||
+          oldDelegate.segments[i].color != segments[i].color) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
-class SimpleBarChart extends StatelessWidget {
+class SimpleBarChart extends StatefulWidget {
   const SimpleBarChart({
     super.key,
     required this.values,
@@ -130,28 +257,104 @@ class SimpleBarChart extends StatelessWidget {
   final double barWidth;
 
   @override
+  State<SimpleBarChart> createState() => _SimpleBarChartState();
+}
+
+class _SimpleBarChartState extends State<SimpleBarChart> {
+  int? _selectedIndex;
+
+  void _selectAt(double dx, double width, {bool toggle = true}) {
+    if (widget.values.isEmpty || width <= 0) return;
+    final slot = width / widget.values.length;
+    final idx = (dx / slot).floor().clamp(0, widget.values.length - 1);
+    if (toggle && _selectedIndex == idx) {
+      setState(() => _selectedIndex = null);
+      Haptics.selection();
+      return;
+    }
+    if (_selectedIndex != idx) {
+      Haptics.selection();
+      setState(() => _selectedIndex = idx);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.spend;
-    return SizedBox(
-      height: height,
-      width: double.infinity,
-      child: CustomPaint(
-        painter: SimpleBarPainter(
-          values: values,
-          labels: labels,
-          colors: colors,
-          accent: c.ac,
-          accent2: c.ac2,
-          coral: c.co,
-          track: c.c2,
-          labelColor: c.mu,
-          highlightIndex: highlightIndex,
-          highlightColor: highlightColor,
-          budgetValue: budgetValue,
-          budgetColor: budgetColor ?? c.co,
-          barWidth: barWidth,
-        ),
-      ),
+    final hasSelection =
+        _selectedIndex != null && _selectedIndex! < widget.values.length;
+    final selectedLabel = hasSelection && _selectedIndex! < widget.labels.length
+        ? widget.labels[_selectedIndex!]
+        : null;
+    final selectedValue = hasSelection ? widget.values[_selectedIndex!] : null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (hasSelection && selectedValue != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.c2,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: c.ac.withValues(alpha: 0.45)),
+                    ),
+                    child: Text(
+                      selectedLabel != null
+                          ? '$selectedLabel · ${compactINR(selectedValue)}'
+                          : compactINR(selectedValue),
+                      style: AppTypography.sans(
+                        size: 11,
+                        color: c.tx,
+                        weight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => _selectAt(d.localPosition.dx, width),
+              onHorizontalDragUpdate: (d) =>
+                  _selectAt(d.localPosition.dx, width, toggle: false),
+              child: SizedBox(
+                height: widget.height,
+                width: double.infinity,
+                child: CustomPaint(
+                  painter: SimpleBarPainter(
+                    values: widget.values,
+                    labels: widget.labels,
+                    colors: widget.colors,
+                    accent: c.ac,
+                    accent2: c.ac2,
+                    coral: c.co,
+                    track: c.c2,
+                    labelColor: c.mu,
+                    highlightIndex: _selectedIndex ?? widget.highlightIndex,
+                    highlightColor: widget.highlightColor,
+                    budgetValue: widget.budgetValue,
+                    budgetColor: widget.budgetColor ?? c.co,
+                    barWidth: widget.barWidth,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -256,7 +459,19 @@ class SimpleBarPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant SimpleBarPainter oldDelegate) => true;
+  bool shouldRepaint(covariant SimpleBarPainter oldDelegate) {
+    if (oldDelegate.highlightIndex != highlightIndex ||
+        oldDelegate.budgetValue != budgetValue ||
+        oldDelegate.barWidth != barWidth ||
+        oldDelegate.accent != accent ||
+        oldDelegate.values.length != values.length) {
+      return true;
+    }
+    for (var i = 0; i < values.length; i++) {
+      if (oldDelegate.values[i] != values[i]) return true;
+    }
+    return false;
+  }
 }
 
 class GroupedBarChart extends StatelessWidget {

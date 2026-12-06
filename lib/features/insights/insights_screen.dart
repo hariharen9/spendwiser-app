@@ -102,31 +102,53 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> {
               AppPill(
                 label: tab.label,
                 active: _tab == tab,
-                onTap: () => setState(() => _tab = tab),
+                onTap: () {
+                  if (_tab == tab) return;
+                  Haptics.selection();
+                  setState(() => _tab = tab);
+                },
               ),
           ],
         ),
         const SizedBox(height: 10),
-        switch (_tab) {
-          _InsightTab.spend => SpendTab(snapshot: snapshot, month: month),
-          _InsightTab.trends => TrendsTab(snapshot: snapshot, month: month),
-          _InsightTab.forecast => ForecastTab(
-            snapshot: snapshot,
-            month: month,
-            cut: _cut,
-            onCut: (value) => setState(() => _cut = value),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.025),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
           ),
-          _InsightTab.health => HealthTab(snapshot: snapshot),
-          _InsightTab.patterns => PatternsTab(
-            snapshot: snapshot,
-            month: month,
+          child: KeyedSubtree(
+            key: ValueKey('${_tab.name}-$_monthOffset'),
+            child: switch (_tab) {
+              _InsightTab.spend => SpendTab(snapshot: snapshot, month: month),
+              _InsightTab.trends => TrendsTab(snapshot: snapshot, month: month),
+              _InsightTab.forecast => ForecastTab(
+                snapshot: snapshot,
+                month: month,
+                cut: _cut,
+                onCut: (value) => setState(() => _cut = value),
+              ),
+              _InsightTab.health => HealthTab(snapshot: snapshot),
+              _InsightTab.patterns => PatternsTab(
+                snapshot: snapshot,
+                month: month,
+              ),
+              _InsightTab.merchants => MerchantsTab(
+                snapshot: snapshot,
+                month: month,
+              ),
+              _InsightTab.netWorth => NetWorthTab(snapshot: snapshot),
+            },
           ),
-          _InsightTab.merchants => MerchantsTab(
-            snapshot: snapshot,
-            month: month,
-          ),
-          _InsightTab.netWorth => NetWorthTab(snapshot: snapshot),
-        },
+        ),
         const SizedBox(height: 14),
         Text(
           'Analysis recalculates dynamically with every transaction.',

@@ -272,7 +272,6 @@ class _ComingUp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.spend;
     final bills = FinanceCalculator.bills(snapshot)
         .where((b) => b.days <= 14)
         .take(8)
@@ -286,9 +285,11 @@ class _ComingUp extends ConsumerWidget {
         ),
         if (bills.isEmpty)
           AppCard(
-            child: Text(
-              'No bills in the next two weeks.',
-              style: AppTypography.sans(size: 14, color: c.mu),
+            child: EmptyState(
+              title: 'No bills in the next two weeks',
+              message: 'Track upcoming subscriptions, cards, and EMIs.',
+              actionLabel: 'Open Calendar',
+              onAction: onOpen,
             ),
           )
         else
@@ -564,7 +565,6 @@ class _GoalsStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.spend;
     final goals = snapshot.goals.take(2).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -575,10 +575,11 @@ class _GoalsStrip extends StatelessWidget {
         ),
         if (goals.isEmpty)
           AppCard(
-            onTap: onOpen,
-            child: Text(
-              'Create your first goal →',
-              style: AppTypography.sans(size: 14, color: c.mu),
+            child: EmptyState(
+              title: 'No goals yet',
+              message: 'Set a savings target to track your progress.',
+              actionLabel: 'Create goal',
+              onAction: onOpen,
             ),
           )
         else

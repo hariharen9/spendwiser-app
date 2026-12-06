@@ -1,4 +1,4 @@
-﻿part of '../home_screen.dart';
+part of '../home_screen.dart';
 
 class _NetWorthHero extends ConsumerWidget {
   const _NetWorthHero({required this.snapshot, required this.onInsights});
@@ -10,9 +10,11 @@ class _NetWorthHero extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.spend;
     final flow = snapshot.flow(monthStart(DateTime.now()));
+    final hideBalances = ref.watch(
+      settingsProvider.select((s) => s.hideBalances),
+    );
     final excluded = ref
-        .watch(settingsProvider)
-        .excludedBalanceAccountIds
+        .watch(settingsProvider.select((s) => s.excludedBalanceAccountIds))
         .toSet();
     final balanceAccounts = snapshot.accounts
         .where(
@@ -81,25 +83,55 @@ class _NetWorthHero extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: trendColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          '${isNetPositive ? '+' : ''}${formatINR(flow.saved)} this mo',
-                          style: AppTypography.sans(
-                            size: 10,
-                            weight: FontWeight.w600,
-                            color: trendColor,
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: trendColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '${isNetPositive ? '+' : ''}${formatINR(flow.saved)} this mo',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.sans(
+                              size: 10,
+                              weight: FontWeight.w600,
+                              color: trendColor,
+                            ),
                           ),
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
+                      Pressable(
+                        onTap: () {
+                          Haptics.selection();
+                          ref
+                              .read(settingsProvider.notifier)
+                              .patch(hideBalances: !hideBalances);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 2,
+                          ),
+                          child: Semantics(
+                            button: true,
+                            label: hideBalances
+                                ? 'Show balances'
+                                : 'Hide balances',
+                            child: SpendIcon(
+                              hideBalances ? 'eyeOff' : 'eye',
+                              size: 15,
+                              color: c.mu,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
                       Pressable(
                         onTap: onInsights,
                         child: Text(
