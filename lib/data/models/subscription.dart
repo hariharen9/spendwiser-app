@@ -8,10 +8,15 @@ class Subscription {
     this.note,
     this.category = 'Other',
     this.recurringId,
+    this.renewalDate,
+    this.frequency = RecurringFrequency.monthly,
   });
 
   final String id;
   final String name;
+
+  /// The amount charged each billing period (monthly, or yearly when
+  /// [frequency] is [RecurringFrequency.yearly]).
   double price;
   int renewsInDays;
   bool active;
@@ -21,6 +26,16 @@ class Subscription {
   /// Firestore `recurring_transactions` document id backing this view.
   final String? recurringId;
 
+  /// The absolute next renewal date. This is the source of truth for the
+  /// renewal; [renewsInDays] is a snapshot of the days left and must never be
+  /// persisted as "now + days".
+  final DateTime? renewalDate;
+
+  final RecurringFrequency frequency;
+
+  /// Monthly spend, normalising yearly plans.
+  double get monthlyPrice => price * frequency.monthlyFactor;
+
   Subscription copyWith({
     String? name,
     double? price,
@@ -29,6 +44,8 @@ class Subscription {
     String? note,
     String? category,
     String? recurringId,
+    DateTime? renewalDate,
+    RecurringFrequency? frequency,
   }) => Subscription(
     id: id,
     name: name ?? this.name,
@@ -38,6 +55,8 @@ class Subscription {
     note: note ?? this.note,
     category: category ?? this.category,
     recurringId: recurringId ?? this.recurringId,
+    renewalDate: renewalDate ?? this.renewalDate,
+    frequency: frequency ?? this.frequency,
   );
 
   Map<String, dynamic> toJson() => {
@@ -49,6 +68,8 @@ class Subscription {
     'note': note,
     'category': category,
     'recurringId': recurringId,
+    'renewalDate': renewalDate?.toIso8601String(),
+    'frequency': frequency.name,
   };
 
   factory Subscription.fromJson(Map<String, dynamic> j) => Subscription(
@@ -60,6 +81,13 @@ class Subscription {
     note: j['note'] as String?,
     category: j['category'] as String? ?? 'Other',
     recurringId: j['recurringId'] as String?,
+    renewalDate: j['renewalDate'] == null
+        ? null
+        : DateTime.tryParse('${j['renewalDate']}'),
+    frequency: RecurringFrequency.values.firstWhere(
+      (f) => f.name == j['frequency'],
+      orElse: () => RecurringFrequency.monthly,
+    ),
   );
 }
 
@@ -137,6 +165,28 @@ class RecurringTransaction {
     note: note ?? this.note,
     active: active ?? this.active,
   );
+
+  /// The next run date after today for a subscription-style plan, using its
+  /// start date and frequency. Returns null when paused or ended.
+  DateTime? nextRenewal(DateTime now) {
+    if (!active) return null;
+    final start = startDate;
+    if (start == null) return null;
+    final today = DateTime(now.year, now.month, now.day);
+    var next = DateTime(start.year, start.month, start.day);
+    var guard = 0;
+    while (next.isBefore(today) && guard++ < 400) {
+      next = _advance(next);
+    }
+    return next;
+  }
+
+  DateTime _advance(DateTime date) => switch (frequency) {
+    RecurringFrequency.daily => DateTime(date.year, date.month, date.day + 1),
+    RecurringFrequency.weekly => DateTime(date.year, date.month, date.day + 7),
+    RecurringFrequency.monthly => DateTime(date.year, date.month + 1, date.day),
+    RecurringFrequency.yearly => DateTime(date.year + 1, date.month, date.day),
+  };
 
   Map<String, dynamic> toJson() => {
     'id': id,

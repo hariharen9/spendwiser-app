@@ -393,6 +393,11 @@ class MockFinanceStore
         active: false,
       ),
     ]);
+
+    // The seed uses hard-coded ids (sub-0 … sub-5, rec-0 … rec-4); advance the
+    // shared counter past them so newly created records never collide with a
+    // seeded one (that would make toggle/edit/delete hit the wrong item).
+    _idCounter = math.max(_idCounter, 20);
   }
 
   void _seedGroups(DateTime now) {
@@ -749,12 +754,17 @@ class MockFinanceStore
       ),
       subscriptions: List.unmodifiable(
         _subscriptions.map(
-          (s) => s.copyWith(
+          (s) => Subscription(
+            id: s.id,
             name: s.name,
             price: s.price,
             renewsInDays: s.renewsInDays,
             active: s.active,
             note: s.note,
+            category: s.category,
+            recurringId: s.recurringId,
+            renewalDate: s.renewalDate,
+            frequency: s.frequency,
           ),
         ),
       ),
@@ -936,6 +946,14 @@ class MockFinanceStore
       openingOutstanding: card.openingOutstanding,
       rewardRate: card.rewardRate,
       openingDate: card.openingDate,
+      network: card.network,
+      emblem: card.emblem,
+      expiry: card.expiry,
+      cvv: card.cvv,
+      art: card.art,
+      artOpacity: card.artOpacity,
+      monochromeText: card.monochromeText,
+      backgroundImagePath: card.backgroundImagePath,
     );
   }
 
@@ -1138,12 +1156,20 @@ class MockFinanceStore
     String cardHolder = '',
     double openingOutstanding = 0,
     int rewardRate = 0,
+    List<Color>? gradient,
+    CardNetwork network = CardNetwork.visa,
+    CardEmblem emblem = CardEmblem.chip,
+    String expiry = '09/29',
+    String cvv = '•••',
+    String art = '',
+    bool monochromeText = false,
+    String? backgroundImagePath,
   }) async {
     final card = CreditCard(
       id: 'card-${_idCounter++}',
       name: name,
       cardHolder: cardHolder,
-      gradient: CreditCard.newCardGradient,
+      gradient: gradient ?? CreditCard.newCardGradient,
       last4: last4,
       limit: limit,
       statementDay: statementDay.clamp(1, 28),
@@ -1152,6 +1178,13 @@ class MockFinanceStore
       openingOutstanding: math.max(0, openingOutstanding),
       rewardRate: rewardRate,
       openingDate: todayFrom(_now ?? DateTime.now()),
+      network: network,
+      emblem: emblem,
+      expiry: expiry,
+      cvv: cvv,
+      art: art,
+      monochromeText: monochromeText,
+      backgroundImagePath: backgroundImagePath,
     );
     _cards.add(card);
     _commit();
@@ -1687,18 +1720,25 @@ class MockFinanceStore
     String? note,
     String? accountId,
     RecurringFrequency frequency = RecurringFrequency.monthly,
+    DateTime? renewalDate,
   }) async {
     final subId = 'sub-${_idCounter++}';
     final recId = 'rec-${_idCounter++}';
+    final today = todayFrom(_now ?? DateTime.now());
+    final renewal = renewalDate != null
+        ? dateOnly(renewalDate)
+        : today.add(Duration(days: math.max(0, renewsInDays)));
     _subscriptions.add(
       Subscription(
         id: subId,
         name: name,
         price: price,
-        renewsInDays: renewsInDays,
+        renewsInDays: renewal.difference(today).inDays,
         category: category,
         note: note,
         recurringId: recId,
+        renewalDate: renewal,
+        frequency: frequency,
       ),
     );
     _recurring.add(
@@ -1709,32 +1749,48 @@ class MockFinanceStore
         frequency: frequency,
         isIncome: false,
         category: category,
-        startDate: DateTime.now().add(Duration(days: renewsInDays)),
+        // The recurring rule starts on the real renewal date, so "next run"
+        // is exact instead of "now + N days".
+        startDate: renewal,
         accountId: accountId,
         note: note,
+        active: true,
       ),
     );
     _commit();
   }
 
+  RecurringTransaction? _ruleFor(Subscription subscription) {
+    final id = subscription.recurringId ?? subscription.id;
+    final index = _recurring.indexWhere((r) => r.id == id);
+    return index < 0 ? null : _recurring[index];
+  }
+
   @override
   Future<void> updateSubscription(Subscription subscription) async {
     final index = _subscriptions.indexWhere((s) => s.id == subscription.id);
-    if (index >= 0) {
-      _subscriptions[index] = subscription;
-    }
-    if (subscription.recurringId != null) {
-      final rIndex = _recurring.indexWhere((r) => r.id == subscription.recurringId);
-      if (rIndex >= 0) {
-        final r = _recurring[rIndex];
-        _recurring[rIndex] = r.copyWith(
-          name: subscription.name,
-          amount: -subscription.price.abs(),
-          category: subscription.category,
-          note: subscription.note,
-          active: subscription.active,
-        );
-      }
+    if (index < 0) return;
+    final previous = _subscriptions[index];
+    final today = todayFrom(_now ?? DateTime.now());
+    final renewal = subscription.renewalDate ?? previous.renewalDate;
+    final days = renewal == null
+        ? subscription.renewsInDays
+        : math.max(0, dateOnly(renewal).difference(today).inDays);
+    final updated = subscription.copyWith(renewsInDays: days);
+    _subscriptions[index] = updated;
+
+    final rule = _ruleFor(updated);
+    if (rule != null) {
+      final rIndex = _recurring.indexWhere((r) => r.id == rule.id);
+      _recurring[rIndex] = rule.copyWith(
+        name: updated.name,
+        amount: -updated.price.abs(),
+        category: updated.category,
+        note: updated.note,
+        active: updated.active,
+        frequency: updated.frequency,
+        startDate: renewal == null ? rule.startDate : dateOnly(renewal),
+      );
     }
     _commit();
   }
@@ -1742,31 +1798,26 @@ class MockFinanceStore
   @override
   Future<void> toggleSubscription(String subscriptionId) async {
     final index = _subscriptions.indexWhere((s) => s.id == subscriptionId);
-    if (index >= 0) {
-      final subscription = _subscriptions[index];
-      final newActive = !subscription.active;
-      _subscriptions[index] = subscription.copyWith(active: newActive);
-      if (subscription.recurringId != null) {
-        final rIndex = _recurring.indexWhere((r) => r.id == subscription.recurringId);
-        if (rIndex >= 0) {
-          _recurring[rIndex] = _recurring[rIndex].copyWith(active: newActive);
-        }
-      }
-      _commit();
+    if (index < 0) return;
+    final subscription = _subscriptions[index];
+    final newActive = !subscription.active;
+    _subscriptions[index] = subscription.copyWith(active: newActive);
+    final rule = _ruleFor(subscription);
+    if (rule != null) {
+      final rIndex = _recurring.indexWhere((r) => r.id == rule.id);
+      _recurring[rIndex] = rule.copyWith(active: newActive);
     }
+    _commit();
   }
 
   @override
   Future<void> removeSubscription(String subscriptionId) async {
     final index = _subscriptions.indexWhere((s) => s.id == subscriptionId);
-    if (index >= 0) {
-      final sub = _subscriptions[index];
-      _subscriptions.removeAt(index);
-      if (sub.recurringId != null) {
-        _recurring.removeWhere((r) => r.id == sub.recurringId);
-      }
-      _commit();
-    }
+    if (index < 0) return;
+    final sub = _subscriptions.removeAt(index);
+    final ruleId = sub.recurringId ?? sub.id;
+    _recurring.removeWhere((r) => r.id == ruleId);
+    _commit();
   }
 
   @override

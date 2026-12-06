@@ -23,7 +23,7 @@ import '../../data/services/card_engine.dart';
 import '../transactions/add_transaction_sheet.dart';
 import 'card_sheets.dart';
 import 'card_extra_sheets.dart';
-import 'widgets/credit_card_face.dart';
+import 'widgets/card_carousel.dart';
 import '../../core/widgets/segmented_control.dart';
 
 enum _CardTab { overview, statements, transactions }
@@ -36,7 +36,9 @@ class CardsScreen extends ConsumerStatefulWidget {
 }
 
 class _CardsScreenState extends ConsumerState<CardsScreen> {
-  int _selected = 0;
+  /// Selected card **id** so selection survives adding, removing and
+  /// reordering cards.
+  String? _selectedId;
   bool _flipped = false;
   _CardTab _tab = _CardTab.overview;
   String _cycle = 'all';
@@ -47,6 +49,7 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
   Widget build(BuildContext context) {
     final c = context.spend;
     final snapshot = ref.watch(financeSnapshotProvider);
+    final settings = ref.watch(settingsProvider);
     if (snapshot.cards.isEmpty) {
       return ScreenScroll(
         children: [
@@ -60,8 +63,9 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
         ],
       );
     }
-    final selected = _selected.clamp(0, snapshot.cards.length - 1);
-    final card = snapshot.cards[selected];
+    final ordered = _applyOrder(snapshot.cards, settings.cardOrder);
+    final selected = _selectedIndex(ordered);
+    final card = ordered[selected];
     final state = CardEngine.state(card, snapshot.transactions);
 
     return ScreenScroll(
@@ -72,37 +76,46 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
               '${snapshot.cards.length} cards · ${rupee(snapshot.cardAvailable)} available',
         ),
         const SizedBox(height: 8),
-        BleedRow(
-          height: 176,
-          spacing: 10,
-          children: [
-            for (var i = 0; i < snapshot.cards.length; i++)
-              CreditCardFace(
-                key: ValueKey(snapshot.cards[i].id),
-                card: snapshot.cards[i],
-                selected: i == selected,
-                flipped: i == selected && _flipped,
-                onTap: () {
-                  Haptics.light();
-                  setState(() {
-                    if (i == selected) {
-                      _flipped = !_flipped;
-                    } else {
-                      _selected = i;
-                      _flipped = false;
-                    }
-                  });
-                },
-              ),
-            _AddCardTile(onTap: () => showAddCardSheet(context)),
-          ],
+        CardCarousel(
+          cards: ordered,
+          selected: card.id,
+          flipped: _flipped,
+          height: 192,
+          onSelect: (index) {
+            setState(() {
+              _selectedId = ordered[index].id;
+              _flipped = false;
+            });
+          },
+          onFlip: (value) => setState(() => _flipped = value),
+          onReorder: (reordered) {
+            setState(() {
+              _selectedId = card.id;
+              _flipped = false;
+            });
+            ref
+                .read(settingsProvider.notifier)
+                .patch(cardOrder: reordered.map((e) => e.id).toList());
+          },
         ),
         const SizedBox(height: 8),
-        Center(
-          child: Text(
-            'Tap a card to flip · CVV',
-            style: AppTypography.sans(size: 12, color: c.mu),
-          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (ordered.length > 1) ...[
+              Text(
+                '${selected + 1} of ${ordered.length}',
+                style: AppTypography.sans(size: 12, color: c.mu),
+              ),
+              Text(' · ', style: AppTypography.sans(size: 12, color: c.mu)),
+            ],
+            Text(
+              ordered.length > 1
+                  ? 'Swipe to switch · tap to flip · hold to reorder'
+                  : 'Tap to flip · CVV',
+              style: AppTypography.sans(size: 12, color: c.mu),
+            ),
+          ],
         ),
         SegmentedControl<_CardTab>(
           options: const [
@@ -155,36 +168,36 @@ class _CardsScreenState extends ConsumerState<CardsScreen> {
             onAdd: () => showAddTransactionSheet(context, cardId: card.id),
           ),
         },
+        const SizedBox(height: 10),
+        AppButton(
+          label: '+ Add card',
+          centered: true,
+          onTap: () => showAddCardSheet(context),
+        ),
       ],
     );
   }
-}
 
-class _AddCardTile extends StatelessWidget {
-  const _AddCardTile({required this.onTap});
+  int _selectedIndex(List<CreditCard> ordered) {
+    final id = _selectedId;
+    if (id == null) return 0;
+    final i = ordered.indexWhere((c) { final card = c; return card.id == id; });
+    if (i == -1) return 0;
+    return i;
+  }
 
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 300,
-        height: 176,
-        decoration: BoxDecoration(
-          color: c.c1,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: c.ln),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          '+ Add card',
-          style: AppTypography.sans(size: 14, color: c.mu),
-        ),
-      ),
-    );
+  /// Cards in the user's saved order; cards missing from the saved order
+  /// (e.g. newly added) go after the listed ones.
+  List<CreditCard> _applyOrder(List<CreditCard> cards, List<String> order) {
+    if (order.isEmpty) return cards;
+    final byId = {for (final c in cards) c.id: c};
+    final result = <CreditCard>[];
+    for (final id in order) {
+      final card = byId.remove(id);
+      if (card != null) result.add(card);
+    }
+    result.addAll(byId.values);
+    return result;
   }
 }
 

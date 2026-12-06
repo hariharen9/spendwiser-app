@@ -782,6 +782,14 @@ class FirestoreFinanceStore
     String cardHolder = '',
     double openingOutstanding = 0,
     int rewardRate = 0,
+    List<Color>? gradient,
+    CardNetwork network = CardNetwork.visa,
+    CardEmblem emblem = CardEmblem.chip,
+    String expiry = '09/29',
+    String cvv = '•••',
+    String art = '',
+    bool monochromeText = false,
+    String? backgroundImagePath,
   }) async {
     final payload = {
       'name': name,
@@ -790,12 +798,21 @@ class FirestoreFinanceStore
       'balance': 0,
       'limit': limit,
       'last4Digits': last4,
-      'network': 'other',
+      'network': network == CardNetwork.other ? 'other' : network.name,
       'statementDate': statementDay,
       'paymentDueDate': dueDay,
       'openingOutstanding': openingOutstanding,
       'mobileRewardRate': rewardRate,
       'mobileOpeningDate': nowIso(),
+      'mobileGradient': ?gradient?.map((c) => c.toARGB32()).toList(),
+      'mobileNetwork': network.name,
+      'mobileEmblem': emblem.name,
+      'mobileExpiry': expiry,
+      'mobileCvv': cvv,
+      if (art.isNotEmpty) 'mobileArt': art,
+      if (monochromeText) 'mobileMonochromeText': true,
+      if (backgroundImagePath != null && backgroundImagePath.isNotEmpty)
+        'mobileBackgroundImage': backgroundImagePath,
       'isMock': false,
     };
     final ref = await refs.accounts.add(payload);
@@ -803,7 +820,7 @@ class FirestoreFinanceStore
       id: ref.id,
       name: name,
       cardHolder: cardHolder,
-      gradient: gradientFor(ref.id),
+      gradient: gradient ?? gradientFor(ref.id),
       last4: last4,
       limit: limit,
       statementDay: statementDay,
@@ -811,6 +828,13 @@ class FirestoreFinanceStore
       openingOutstanding: openingOutstanding,
       rewardRate: rewardRate,
       openingDate: DateTime.now(),
+      network: network,
+      emblem: emblem,
+      expiry: expiry,
+      cvv: cvv,
+      art: art,
+      monochromeText: monochromeText,
+      backgroundImagePath: backgroundImagePath,
     );
   }
 
@@ -827,6 +851,18 @@ class FirestoreFinanceStore
         'paymentDueDate': card.dueDay,
         'openingOutstanding': card.openingOutstanding,
         'mobileRewardRate': card.rewardRate,
+        'mobileGradient': card.gradient.map((c) => c.toARGB32()).toList(),
+        'mobileNetwork': card.network.name,
+        'mobileEmblem': card.emblem.name,
+        'mobileExpiry': card.expiry,
+        'mobileCvv': card.cvv,
+        'mobileArt': card.art,
+        'mobileArtOpacity': card.artOpacity,
+        'mobileMonochromeText': card.monochromeText,
+        'mobileBackgroundImage': (card.backgroundImagePath == null ||
+                card.backgroundImagePath!.isEmpty)
+            ? FieldValue.delete()
+            : card.backgroundImagePath,
       });
     } catch (error) {
       _error('Could not update card: $error');
@@ -1534,17 +1570,21 @@ class FirestoreFinanceStore
     String? note,
     String? accountId,
     RecurringFrequency frequency = RecurringFrequency.monthly,
+    DateTime? renewalDate,
   }) async {
     try {
+      final today = calendarDate(DateTime.now());
+      final renewal = renewalDate != null
+          ? calendarDate(renewalDate)
+          : today.add(Duration(days: math.max(0, renewsInDays)));
       await _addRecurringRule(
         name: name,
+        // The true per-period amount — yearly plans are not divided by 12.
         amount: -price.abs(),
         category: category,
         isIncome: false,
         frequency: frequency,
-        startDate: DateTime.now().add(
-          Duration(days: math.max(0, renewsInDays)),
-        ),
+        startDate: renewal,
         accountId: accountId,
         note: note,
       );
@@ -1557,13 +1597,16 @@ class FirestoreFinanceStore
   Future<void> updateSubscription(Subscription subscription) async {
     try {
       final id = subscription.recurringId ?? subscription.id;
+      final renewal = subscription.renewalDate;
       await refs.recurring.doc(id).update({
         'name': subscription.name,
         'amount': -subscription.price.abs(),
         'type': 'expense',
         'category': subscription.category,
+        'frequency': subscription.frequency.label,
         'isPaused': !subscription.active,
-        if (subscription.note != null) 'note': subscription.note,
+        'note': subscription.note ?? FieldValue.delete(),
+        if (renewal != null) 'startDate': firestoreDate(renewal),
       });
     } catch (error) {
       _error('Could not update subscription: $error');
@@ -1572,19 +1615,21 @@ class FirestoreFinanceStore
 
   @override
   Future<void> toggleSubscription(String subscriptionId) async {
-    try {
-      final doc = await refs.recurring.doc(subscriptionId).get();
-      final paused = asBool(doc.data()?['isPaused']);
-      await refs.recurring.doc(subscriptionId).update({'isPaused': !paused});
-    } catch (error) {
-      _error('Could not update subscription: $error');
-    }
+    final sub = _snapshot.subscriptions
+        .where((s) => s.id == subscriptionId || s.recurringId == subscriptionId)
+        .firstOrNull;
+    if (sub == null) return;
+    await updateSubscription(sub.copyWith(active: !sub.active));
   }
 
   @override
   Future<void> removeSubscription(String subscriptionId) async {
+    final sub = _snapshot.subscriptions
+        .where((s) => s.id == subscriptionId || s.recurringId == subscriptionId)
+        .firstOrNull;
+    final id = sub?.recurringId ?? subscriptionId;
     try {
-      await refs.recurring.doc(subscriptionId).delete();
+      await refs.recurring.doc(id).delete();
     } catch (error) {
       _error('Could not remove subscription: $error');
     }

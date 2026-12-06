@@ -102,6 +102,7 @@ class AppSettings {
     this.aiApiKey = '',
     this.aiModel = '',
     this.excludedBalanceAccountIds = const <String>[],
+    this.cardOrder = const <String>[],
   });
 
   final AppThemeMode theme;
@@ -134,6 +135,10 @@ class AppSettings {
   /// savings account that is not used for day-to-day spending). IDs that no
   /// longer exist are ignored wherever this list is applied.
   final List<String> excludedBalanceAccountIds;
+
+  /// Credit-card ids in the order the user chose on the Cards screen. Cards
+  /// not listed (new ones) go after those listed, in their natural order.
+  final List<String> cardOrder;
 
   bool get hasAiKey =>
       aiProvider != AiProvider.none && aiApiKey.trim().isNotEmpty;
@@ -186,6 +191,7 @@ class AppSettings {
     String? aiApiKey,
     String? aiModel,
     List<String>? excludedBalanceAccountIds,
+    List<String>? cardOrder,
   }) {
     return AppSettings(
       theme: theme ?? this.theme,
@@ -215,6 +221,7 @@ class AppSettings {
       aiModel: aiModel ?? this.aiModel,
       excludedBalanceAccountIds:
           excludedBalanceAccountIds ?? this.excludedBalanceAccountIds,
+      cardOrder: cardOrder ?? this.cardOrder,
     );
   }
 
@@ -245,6 +252,7 @@ class AppSettings {
     'aiApiKey': aiApiKey,
     'aiModel': aiModel,
     'excludedBalanceAccountIds': excludedBalanceAccountIds,
+    'cardOrder': cardOrder,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -311,6 +319,10 @@ class AppSettings {
     aiApiKey: j['aiApiKey'] as String? ?? '',
     aiModel: j['aiModel'] as String? ?? '',
     excludedBalanceAccountIds: ((j['excludedBalanceAccountIds'] as List?) ?? [])
+        .map((e) => '$e')
+        .where((id) => id.isNotEmpty)
+        .toList(),
+    cardOrder: ((j['cardOrder'] as List?) ?? [])
         .map((e) => '$e')
         .where((id) => id.isNotEmpty)
         .toList(),

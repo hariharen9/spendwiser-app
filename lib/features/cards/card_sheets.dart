@@ -22,6 +22,7 @@ import '../../data/models/finance_snapshot.dart';
 import '../../data/repositories/i_card_repository.dart';
 import '../../data/services/card_engine.dart';
 import '../debt/debt_widgets.dart';
+import 'card_add_sheet.dart';
 
 /// Full card figures for the selected card (engine-backed).
 CardState _cardState(FinanceSnapshot snapshot, String cardId) {
@@ -720,6 +721,18 @@ class _ManageCardSheetState extends ConsumerState<_ManageCardSheet> {
           icon: 'cards',
           title: 'Manage card',
           subtitle: 'Billing setup and what you currently owe.',
+        ),
+        const SizedBox(height: 12),
+        AppButton(
+          label: 'Customise how this card looks',
+          centered: true,
+          leading: const SpendIcon('image', size: 15),
+          onTap: () {
+            final card = ref.read(financeSnapshotProvider).cardById(widget.cardId);
+            if (card == null) return;
+            Navigator.of(context).pop();
+            showEditCardSheet(context, card);
+          },
         ),
         const SizedBox(height: 16),
         const PremiumLabel('Card name'),

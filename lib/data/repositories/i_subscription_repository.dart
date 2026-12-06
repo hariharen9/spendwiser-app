@@ -1,6 +1,9 @@
 import '../models/subscription.dart';
 
 abstract interface class ISubscriptionRepository {
+  /// [price] is the amount for one [frequency] period (monthly by default),
+  /// and [renewalDate] is the actual next charge date. [renewsInDays] is
+  /// ignored when [renewalDate] is given.
   Future<void> addSubscription({
     required String name,
     required double price,
@@ -9,10 +12,14 @@ abstract interface class ISubscriptionRepository {
     String? note,
     String? accountId,
     RecurringFrequency frequency = RecurringFrequency.monthly,
+    DateTime? renewalDate,
   });
 
+  /// Saves name, price, category, note, renewal date, frequency and
+  /// active/paused state in one go. The backing recurring rule follows.
   Future<void> updateSubscription(Subscription subscription);
 
+  /// Pauses or resumes both the subscription and its recurring rule.
   Future<void> toggleSubscription(String subscriptionId);
 
   Future<void> removeSubscription(String subscriptionId);

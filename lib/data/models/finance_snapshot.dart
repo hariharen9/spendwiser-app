@@ -131,8 +131,9 @@ class FinanceSnapshot {
 
   double get monthlyEmis => loans.fold(0, (sum, loan) => sum + loan.emi);
 
-  double get monthlySubscriptionCost =>
-      subscriptions.where((s) => s.active).fold(0, (sum, s) => sum + s.price);
+  double get monthlySubscriptionCost => subscriptions
+      .where((s) => s.active)
+      .fold(0, (sum, s) => sum + s.monthlyPrice);
 
   double get yearlySubscriptionCost => monthlySubscriptionCost * 12;
 

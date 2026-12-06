@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 import '../models/credit_card.dart';
 
 /// A request to record a payment to a card. The engine decides how much of it
@@ -36,6 +38,14 @@ abstract interface class ICardRepository {
     String cardHolder = '',
     double openingOutstanding = 0,
     int rewardRate = 0,
+    List<Color>? gradient,
+    CardNetwork network = CardNetwork.visa,
+    CardEmblem emblem = CardEmblem.chip,
+    String expiry = '09/29',
+    String cvv = '•••',
+    String art = '',
+    bool monochromeText = false,
+    String? backgroundImagePath,
   });
 
   Future<void> updateCard(CreditCard card);

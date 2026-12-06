@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction;
 import 'package:flutter/material.dart';
 
@@ -163,7 +165,7 @@ CreditCard creditCardFromDoc(
     id: id,
     name: asString(data['name'], 'Card'),
     cardHolder: asString(data['cardHolderName']),
-    gradient: gradientFor(id),
+    gradient: _cardGradient(id, data),
     last4: asString(data['last4Digits']),
     limit: asDouble(data['limit']),
     statementDay: asInt(data['statementDate'], 1).clamp(1, 31),
@@ -172,7 +174,36 @@ CreditCard creditCardFromDoc(
     openingOutstanding: asDouble(data['openingOutstanding']),
     rewardRate: asInt(data['mobileRewardRate']),
     openingDate: parseFirestoreDate(data['mobileOpeningDate']),
+    network: CardNetwork.values.firstWhere(
+      (e) => e.name == asString(data['mobileNetwork']),
+      orElse: () => CardNetwork.other,
+    ),
+    emblem: CardEmblem.values.firstWhere(
+      (e) => e.name == asString(data['mobileEmblem']),
+      orElse: () => CardEmblem.chip,
+    ),
+    expiry: asString(data['mobileExpiry'], '09/29'),
+    cvv: asString(data['mobileCvv'], '•••'),
+    art: asString(data['mobileArt']),
+    artOpacity: asDouble(data['mobileArtOpacity'], 0.28),
+    monochromeText: asBool(data['mobileMonochromeText']),
+    backgroundImagePath: asString(data['mobileBackgroundImage']).isEmpty
+        ? null
+        : asString(data['mobileBackgroundImage']),
   );
+}
+
+/// The user's chosen gradient when saved, otherwise the id-derived default.
+List<Color> _cardGradient(String id, Map<String, dynamic> data) {
+  final raw = data['mobileGradient'];
+  if (raw is List) {
+    final colors = raw
+        .map((e) => Color(asInt(e, 0)))
+        .where((c) => c.toARGB32() != 0)
+        .toList();
+    if (colors.length >= 2) return colors;
+  }
+  return gradientFor(id);
 }
 
 Budget budgetFromDoc(
@@ -370,35 +401,24 @@ Subscription? subscriptionFromRecurring(
     return null;
   }
   final today = calendarDate(now);
-  DateTime next;
-  // If recurring has a startDate in the future and has not yet been processed,
-  // its next renewal is on startDate itself.
-  if (recurring.startDate != null &&
-      (recurring.lastProcessedDate == null ||
-          recurring.lastProcessedDate!.isBefore(recurring.startDate!))) {
-    next = calendarDate(recurring.startDate!);
-  } else if (recurring.lastProcessedDate != null) {
-    next = addFrequency(
-      calendarDate(recurring.lastProcessedDate!),
-      recurring.frequency.label,
-    );
-  } else {
-    next = today;
-  }
-  var guard = 0;
-  while (next.isBefore(today) && guard < 120) {
-    next = addFrequency(next, recurring.frequency.label);
-    guard++;
-  }
+  final next = recurring.nextRenewal(now) ??
+      (recurring.lastProcessedDate != null
+          ? addFrequency(
+              calendarDate(recurring.lastProcessedDate!),
+              recurring.frequency.label,
+            )
+          : today);
   return Subscription(
     id: recurring.id,
     name: recurring.name,
     price: recurring.amount.abs(),
-    renewsInDays: next.difference(today).inDays.clamp(0, 3650),
+    renewsInDays: math.max(0, next.difference(today).inDays),
     active: recurring.active,
     note: recurring.note,
     category: recurring.category,
     recurringId: recurring.id,
+    renewalDate: next,
+    frequency: recurring.frequency,
   );
 }
 

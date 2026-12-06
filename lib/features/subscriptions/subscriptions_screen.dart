@@ -21,6 +21,7 @@ import '../../core/widgets/segmented_control.dart';
 import '../../data/models/subscription.dart';
 import '../insights/services/ask_ai_client.dart';
 import '../insights/widgets/formatted_ai_response.dart';
+import 'subscription_sheets.dart';
 
 enum _SubFilter { all, dueSoon, active, paused }
 enum _SubSort { renewsSoonest, costHighToLow, nameAZ }
@@ -50,11 +51,28 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     final subs = snapshot.subscriptions;
     final activeSubs = subs.where((s) => s.active).toList();
     final pausedSubs = subs.where((s) => !s.active).toList();
-    final monthlyTotal = activeSubs.fold<double>(0, (sum, s) => sum + s.price);
+    // Live days-to-renewal: prefer the stored renewal date (never drifts) and
+    // fall back to the saved day count for records without one.
+    int daysLeft(Subscription s) {
+      final date = s.renewalDate;
+      if (date == null) return s.renewsInDays;
+      return math.max(
+        0,
+        dateOnly(date).difference(dateOnly(DateTime.now())).inDays,
+      );
+    }
+
+    final monthlyTotal = activeSubs.fold<double>(
+      0,
+      (sum, s) => sum + s.monthlyPrice,
+    );
     final yearlyTotal = monthlyTotal * 12;
 
-    final dueSoonSubs = activeSubs.where((s) => s.renewsInDays <= 7).toList();
-    final dueSoonTotal = dueSoonSubs.fold<double>(0, (sum, s) => sum + s.price);
+    final dueSoonSubs = activeSubs.where((s) => daysLeft(s) <= 7).toList();
+    final dueSoonTotal = dueSoonSubs.fold<double>(
+      0,
+      (sum, s) => sum + s.monthlyPrice,
+    );
 
     // Apply sorting
     final sortedSubs = [...subs];
@@ -62,7 +80,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
       case _SubSort.renewsSoonest:
         sortedSubs.sort((a, b) {
           if (a.active != b.active) return a.active ? -1 : 1;
-          return a.renewsInDays.compareTo(b.renewsInDays);
+          return daysLeft(a).compareTo(daysLeft(b));
         });
       case _SubSort.costHighToLow:
         sortedSubs.sort((a, b) => b.price.compareTo(a.price));
@@ -76,7 +94,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     final filteredSubs = sortedSubs.where((s) {
       return switch (_subFilter) {
         _SubFilter.all => true,
-        _SubFilter.dueSoon => s.active && s.renewsInDays <= 7,
+        _SubFilter.dueSoon => s.active && daysLeft(s) <= 7,
         _SubFilter.active => s.active,
         _SubFilter.paused => !s.active,
       };
@@ -84,13 +102,13 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
 
     // Grouping
     final groupDueSoon = filteredSubs
-        .where((s) => s.active && s.renewsInDays <= 7)
+        .where((s) => s.active && daysLeft(s) <= 7)
         .toList();
     final groupThisMonth = filteredSubs
-        .where((s) => s.active && s.renewsInDays > 7 && s.renewsInDays <= 30)
+        .where((s) => s.active && daysLeft(s) > 7 && daysLeft(s) <= 30)
         .toList();
     final groupLater = filteredSubs
-        .where((s) => s.active && s.renewsInDays > 30)
+        .where((s) => s.active && daysLeft(s) > 30)
         .toList();
     final groupPaused = filteredSubs.where((s) => !s.active).toList();
 
@@ -261,6 +279,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                 ),
                 _SubscriptionCardGroup(
                   items: groupDueSoon,
+                  daysLeft: daysLeft,
                   onTap: (sub) => _editSubscription(context, sub),
                   onToggle: (sub) => ref
                       .read(subscriptionRepositoryProvider)
@@ -275,6 +294,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                 ),
                 _SubscriptionCardGroup(
                   items: groupThisMonth,
+                  daysLeft: daysLeft,
                   onTap: (sub) => _editSubscription(context, sub),
                   onToggle: (sub) => ref
                       .read(subscriptionRepositoryProvider)
@@ -289,6 +309,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                 ),
                 _SubscriptionCardGroup(
                   items: groupLater,
+                  daysLeft: daysLeft,
                   onTap: (sub) => _editSubscription(context, sub),
                   onToggle: (sub) => ref
                       .read(subscriptionRepositoryProvider)
@@ -304,6 +325,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                 ),
                 _SubscriptionCardGroup(
                   items: groupPaused,
+                  daysLeft: daysLeft,
                   onTap: (sub) => _editSubscription(context, sub),
                   onToggle: (sub) => ref
                       .read(subscriptionRepositoryProvider)
@@ -313,6 +335,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
             ] else ...[
               _SubscriptionCardGroup(
                 items: filteredSubs,
+                daysLeft: daysLeft,
                 onTap: (sub) => _editSubscription(context, sub),
                 onToggle: (sub) => ref
                     .read(subscriptionRepositoryProvider)
@@ -417,14 +440,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
   }
 
   void _addSubscription(BuildContext context) {
-    showAppSheet<void>(context, (_) => const _AddSubscriptionSheet());
+    showAddSubscriptionSheet(context);
   }
 
   void _editSubscription(BuildContext context, Subscription subscription) {
-    showAppSheet<void>(
-      context,
-      (_) => _EditSubscriptionSheet(subscription: subscription),
-    );
+    showEditSubscriptionSheet(context, subscription);
   }
 
   void _addRecurring(BuildContext context) {
@@ -802,11 +822,13 @@ class _SectionTitle extends StatelessWidget {
 class _SubscriptionCardGroup extends StatelessWidget {
   const _SubscriptionCardGroup({
     required this.items,
+    required this.daysLeft,
     required this.onTap,
     required this.onToggle,
   });
 
   final List<Subscription> items;
+  final int Function(Subscription) daysLeft;
   final ValueChanged<Subscription> onTap;
   final ValueChanged<Subscription> onToggle;
 
@@ -819,6 +841,7 @@ class _SubscriptionCardGroup extends StatelessWidget {
           for (var i = 0; i < items.length; i++)
             _SubscriptionRow(
               subscription: items[i],
+              daysLeft: daysLeft(items[i]),
               showDivider: i < items.length - 1,
               onTap: () => onTap(items[i]),
               onToggle: () => onToggle(items[i]),
@@ -832,12 +855,14 @@ class _SubscriptionCardGroup extends StatelessWidget {
 class _SubscriptionRow extends StatelessWidget {
   const _SubscriptionRow({
     required this.subscription,
+    required this.daysLeft,
     required this.showDivider,
     required this.onTap,
     required this.onToggle,
   });
 
   final Subscription subscription;
+  final int daysLeft;
   final bool showDivider;
   final VoidCallback onTap;
   final VoidCallback onToggle;
@@ -845,8 +870,8 @@ class _SubscriptionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
-    final isDueSoon = subscription.active && subscription.renewsInDays <= 7;
-    final isDueToday = subscription.active && subscription.renewsInDays == 0;
+    final isDueSoon = subscription.active && daysLeft <= 7;
+    final isDueToday = subscription.active && daysLeft == 0;
 
     return InkWell(
       onTap: onTap,
@@ -928,9 +953,9 @@ class _SubscriptionRow extends StatelessWidget {
                             child: Text(
                               isDueToday
                                   ? 'Renews today!'
-                                  : subscription.renewsInDays == 1
+                                  : daysLeft == 1
                                       ? 'Renews tomorrow'
-                                      : 'in ${subscription.renewsInDays} days',
+                                      : 'in $daysLeft days',
                               style: AppTypography.sans(
                                 size: 11,
                                 weight: isDueSoon
@@ -1094,785 +1119,6 @@ class _RecurringRow extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Rebuilt Add Subscription Sheet
-// ---------------------------------------------------------------------------
-
-class _AddSubscriptionSheet extends ConsumerStatefulWidget {
-  const _AddSubscriptionSheet();
-
-  @override
-  ConsumerState<_AddSubscriptionSheet> createState() =>
-      _AddSubscriptionSheetState();
-}
-
-class _AddSubscriptionSheetState extends ConsumerState<_AddSubscriptionSheet> {
-  final _nameController = TextEditingController();
-  final _priceController = TextEditingController();
-  final _noteController = TextEditingController();
-
-  DateTime _renewalDate = DateTime.now().add(const Duration(days: 30));
-  String _category = 'Entertainment';
-  String? _accountId;
-  bool _isYearly = false;
-
-  static const _presets = [
-    (name: 'Netflix', price: 649.0, category: 'Entertainment'),
-    (name: 'Spotify', price: 119.0, category: 'Entertainment'),
-    (name: 'YouTube Premium', price: 149.0, category: 'Entertainment'),
-    (name: 'Amazon Prime', price: 299.0, category: 'Entertainment'),
-    (name: 'ChatGPT Plus', price: 1999.0, category: 'Cloud'),
-    (name: 'iCloud+', price: 219.0, category: 'Cloud'),
-    (name: 'Google One', price: 130.0, category: 'Cloud'),
-    (name: 'Disney+ Hotstar', price: 299.0, category: 'Entertainment'),
-    (name: 'Gym / Fitness', price: 1500.0, category: 'Fitness'),
-    (name: 'GitHub Copilot', price: 850.0, category: 'Cloud'),
-  ];
-
-  static const _categories = [
-    'Entertainment',
-    'Cloud',
-    'Utilities',
-    'Fitness',
-    'Education',
-    'Bills',
-    'Other',
-  ];
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _priceController.dispose();
-    _noteController.dispose();
-    super.dispose();
-  }
-
-  int get _calculatedDays {
-    final today = dateOnly(DateTime.now());
-    final target = dateOnly(_renewalDate);
-    return math.max(0, target.difference(today).inDays);
-  }
-
-  double get _enteredPrice => double.tryParse(_priceController.text) ?? 0;
-  double get _monthlyEquivalent => _isYearly ? _enteredPrice / 12 : _enteredPrice;
-
-  void _applyPreset(String name, double price, String category) {
-    setState(() {
-      _nameController.text = name;
-      if (_priceController.text.isEmpty) {
-        _priceController.text = price.round().toString();
-      }
-      _category = category;
-    });
-  }
-
-  Future<void> _pickRenewalDate(BuildContext context) async {
-    final c = context.spend;
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _renewalDate.isBefore(now) ? now : _renewalDate,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 3650)),
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: ColorScheme.dark(
-            primary: c.ac,
-            onPrimary: c.aci,
-            surface: c.c1,
-            onSurface: c.tx,
-          ),
-        ),
-        child: child!,
-      ),
-    );
-    if (picked != null) {
-      setState(() => _renewalDate = picked);
-    }
-  }
-
-  Future<void> _save() async {
-    final name = _nameController.text.trim();
-    if (name.isEmpty) {
-      ref.read(toastProvider.notifier).show('Enter a subscription name');
-      return;
-    }
-    if (_enteredPrice <= 0) {
-      ref.read(toastProvider.notifier).show('Enter a valid price');
-      return;
-    }
-
-    final days = _calculatedDays;
-    await ref.read(subscriptionRepositoryProvider).addSubscription(
-          name: name,
-          price: _monthlyEquivalent,
-          renewsInDays: days,
-          category: _category,
-          note: _noteController.text.trim().isEmpty ? null : _noteController.text.trim(),
-          accountId: _accountId,
-          frequency: _isYearly ? RecurringFrequency.yearly : RecurringFrequency.monthly,
-        );
-
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    ref.read(toastProvider.notifier).show('Subscription added (renews in $days days)');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    final snapshot = ref.watch(financeSnapshotProvider);
-    final accounts = snapshot.accounts;
-    final days = _calculatedDays;
-
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const PremiumSheetHeader(
-            icon: 'subscriptions',
-            title: 'Add subscription',
-            subtitle: 'Keep your recurring charges monitored and predictable.',
-          ),
-          const SizedBox(height: 16),
-
-          // Quick brand presets
-          Text(
-            'POPULAR PRESETS',
-            style: AppTypography.sans(size: 10, color: c.mu, letterSpacing: 1.1),
-          ),
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final p in _presets)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: AppPill(
-                      label: p.name,
-                      active: _nameController.text.trim().toLowerCase() ==
-                          p.name.toLowerCase(),
-                      onTap: () => _applyPreset(p.name, p.price, p.category),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Name Field
-          const PremiumLabel('Subscription name', requiredField: true),
-          PremiumField(
-            controller: _nameController,
-            hint: 'e.g. Netflix, Spotify',
-            icon: 'subscriptions',
-            capitalization: TextCapitalization.words,
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 14),
-
-          // Plan / Tier Note
-          const PremiumLabel('Plan tier / Note'),
-          PremiumField(
-            controller: _noteController,
-            hint: 'e.g. 4K Family, Student, Cloud 2TB',
-            icon: 'tag',
-            capitalization: TextCapitalization.words,
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 14),
-
-          // Billing cycle & Amount
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                flex: 3,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const PremiumLabel('Amount', requiredField: true),
-                    PremiumField(
-                      controller: _priceController,
-                      hint: '0',
-                      number: true,
-                      large: true,
-                      prefix: '₹ ',
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const PremiumLabel('Cycle'),
-                    Container(
-                      height: 52,
-                      decoration: BoxDecoration(
-                        color: c.c2,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: c.ln),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: GestureDetector(
-                              onTap: () => setState(() => _isYearly = false),
-                              behavior: HitTestBehavior.opaque,
-                              child: Container(
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: !_isYearly ? c.ac : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Text(
-                                  '/mo',
-                                  style: AppTypography.sans(
-                                    size: 13,
-                                    weight: FontWeight.w600,
-                                    color: !_isYearly ? c.aci : c.mu,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: GestureDetector(
-                              onTap: () => setState(() => _isYearly = true),
-                              behavior: HitTestBehavior.opaque,
-                              child: Container(
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: _isYearly ? c.ac : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Text(
-                                  '/yr',
-                                  style: AppTypography.sans(
-                                    size: 13,
-                                    weight: FontWeight.w600,
-                                    color: _isYearly ? c.aci : c.mu,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (_isYearly && _enteredPrice > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 4, left: 4),
-              child: Text(
-                'Equivalent to ${rupee(_monthlyEquivalent)} / month',
-                style: AppTypography.sans(size: 11, color: c.mu),
-              ),
-            ),
-          const SizedBox(height: 14),
-
-          // Next Renewal Date
-          const PremiumLabel('Next renewal date', requiredField: true),
-          GestureDetector(
-            onTap: () => _pickRenewalDate(context),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: c.c2,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: c.ln),
-              ),
-              child: Row(
-                children: [
-                  SpendIcon('calendar', size: 18, color: c.ac),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          shortDate(_renewalDate),
-                          style: AppTypography.sans(
-                            size: 14,
-                            weight: FontWeight.w600,
-                            color: c.tx,
-                          ),
-                        ),
-                        Text(
-                          days == 0
-                              ? 'Renews today!'
-                              : days == 1
-                                  ? 'Renews tomorrow'
-                                  : 'Renews in $days days',
-                          style: AppTypography.sans(size: 11, color: c.mu),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: c.c1,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: c.ln),
-                    ),
-                    child: Text(
-                      'Change',
-                      style: AppTypography.sans(size: 11, color: c.ac),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // Quick renewal chips
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final option in [
-                (days: 7, label: '7 days'),
-                (days: 14, label: '14 days'),
-                (days: 30, label: '30 days'),
-                (days: 365, label: '1 year'),
-              ])
-                AppPill(
-                  label: option.label,
-                  active: days == option.days,
-                  onTap: () {
-                    setState(() {
-                      _renewalDate = DateTime.now().add(
-                        Duration(days: option.days),
-                      );
-                    });
-                  },
-                ),
-              AppPill(
-                label: '1st of next month',
-                onTap: () {
-                  final now = DateTime.now();
-                  setState(() {
-                    _renewalDate = DateTime(now.year, now.month + 1, 1);
-                  });
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          // Category
-          const PremiumLabel('Category'),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final cat in _categories)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: AppPill(
-                      label: cat,
-                      active: _category == cat,
-                      onTap: () => setState(() => _category = cat),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Account (optional)
-          if (accounts.isNotEmpty) ...[
-            const PremiumLabel('Charged to account / card (optional)'),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  AppPill(
-                    label: 'Default / None',
-                    active: _accountId == null,
-                    onTap: () => setState(() => _accountId = null),
-                  ),
-                  for (final acc in accounts)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: AppPill(
-                        label: acc.name,
-                        active: _accountId == acc.id,
-                        onTap: () => setState(() => _accountId = acc.id),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Summary Card
-          PremiumSummaryCard(
-            icon: 'subscriptions',
-            eyebrow: 'Subscription forecast',
-            value: '${rupee(_monthlyEquivalent)} / mo',
-            caption: _nameController.text.trim().isEmpty
-                ? 'Name this subscription'
-                : '${_nameController.text.trim()} · renews in $days days (${shortDate(_renewalDate)})',
-            accent: c.ac,
-          ),
-          const SizedBox(height: 18),
-          PrimaryButton(label: 'Add subscription', onTap: _save),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Rebuilt Edit Subscription Sheet
-// ---------------------------------------------------------------------------
-
-class _EditSubscriptionSheet extends ConsumerStatefulWidget {
-  const _EditSubscriptionSheet({required this.subscription});
-
-  final Subscription subscription;
-
-  @override
-  ConsumerState<_EditSubscriptionSheet> createState() =>
-      _EditSubscriptionSheetState();
-}
-
-class _EditSubscriptionSheetState extends ConsumerState<_EditSubscriptionSheet> {
-  late final TextEditingController _nameController;
-  late final TextEditingController _priceController;
-  late final TextEditingController _noteController;
-
-  late DateTime _renewalDate;
-  late String _category;
-  late bool _active;
-
-  static const _categories = [
-    'Entertainment',
-    'Cloud',
-    'Utilities',
-    'Fitness',
-    'Education',
-    'Bills',
-    'Other',
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _nameController = TextEditingController(text: widget.subscription.name);
-    _priceController = TextEditingController(
-      text: widget.subscription.price.round().toString(),
-    );
-    _noteController = TextEditingController(
-      text: widget.subscription.note ?? '',
-    );
-    _renewalDate = DateTime.now().add(
-      Duration(days: widget.subscription.renewsInDays),
-    );
-    _category = widget.subscription.category.isNotEmpty
-        ? widget.subscription.category
-        : 'Entertainment';
-    _active = widget.subscription.active;
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _priceController.dispose();
-    _noteController.dispose();
-    super.dispose();
-  }
-
-  int get _calculatedDays {
-    final today = dateOnly(DateTime.now());
-    final target = dateOnly(_renewalDate);
-    return math.max(0, target.difference(today).inDays);
-  }
-
-  Future<void> _pickRenewalDate(BuildContext context) async {
-    final c = context.spend;
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _renewalDate.isBefore(now) ? now : _renewalDate,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 3650)),
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: ColorScheme.dark(
-            primary: c.ac,
-            onPrimary: c.aci,
-            surface: c.c1,
-            onSurface: c.tx,
-          ),
-        ),
-        child: child!,
-      ),
-    );
-    if (picked != null) {
-      setState(() => _renewalDate = picked);
-    }
-  }
-
-  Future<void> _save() async {
-    final name = _nameController.text.trim();
-    if (name.isEmpty) {
-      ref.read(toastProvider.notifier).show('Enter subscription name');
-      return;
-    }
-    final price = double.tryParse(_priceController.text) ?? widget.subscription.price;
-    final days = _calculatedDays;
-
-    await ref.read(subscriptionRepositoryProvider).updateSubscription(
-          widget.subscription.copyWith(
-            name: name,
-            price: price,
-            renewsInDays: days,
-            category: _category,
-            note: _noteController.text.trim().isEmpty ? null : _noteController.text.trim(),
-            active: _active,
-          ),
-        );
-
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    ref.read(toastProvider.notifier).show('Subscription updated');
-  }
-
-  Future<void> _delete() async {
-    await ref
-        .read(subscriptionRepositoryProvider)
-        .removeSubscription(widget.subscription.id);
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    ref.read(toastProvider.notifier).show('Subscription deleted');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.spend;
-    final days = _calculatedDays;
-
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              MerchantAvatar(
-                merchant: widget.subscription.name,
-                category: _category,
-                size: 38,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Edit ${widget.subscription.name}',
-                  style: AppTypography.serif(size: 24, color: c.tx),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              IconButton(
-                icon: SpendIcon('closeSmall', size: 18, color: c.mu),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Active / Paused switch
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: c.c2,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: c.ln),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _active ? 'Active subscription' : 'Subscription paused',
-                      style: AppTypography.sans(
-                        size: 13,
-                        weight: FontWeight.w600,
-                        color: _active ? c.tx : c.mu,
-                      ),
-                    ),
-                    Text(
-                      _active
-                          ? 'Included in monthly spend forecasts'
-                          : 'Excluded from monthly budgets and forecasts',
-                      style: AppTypography.sans(size: 11, color: c.mu),
-                    ),
-                  ],
-                ),
-                AppToggle(
-                  value: _active,
-                  onChanged: (val) => setState(() => _active = val),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Name
-          const PremiumLabel('Name', requiredField: true),
-          PremiumField(
-            controller: _nameController,
-            hint: 'Name',
-            icon: 'subscriptions',
-            capitalization: TextCapitalization.words,
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 14),
-
-          // Note / Plan
-          const PremiumLabel('Plan tier / Note'),
-          PremiumField(
-            controller: _noteController,
-            hint: 'e.g. Family 4K',
-            icon: 'tag',
-            capitalization: TextCapitalization.words,
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 14),
-
-          // Monthly price
-          const PremiumLabel('Monthly price', requiredField: true),
-          PremiumField(
-            controller: _priceController,
-            hint: '0',
-            number: true,
-            large: true,
-            prefix: '₹ ',
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 14),
-
-          // Next Renewal Date
-          const PremiumLabel('Next renewal date'),
-          GestureDetector(
-            onTap: () => _pickRenewalDate(context),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: c.c2,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: c.ln),
-              ),
-              child: Row(
-                children: [
-                  SpendIcon('calendar', size: 18, color: c.ac),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          shortDate(_renewalDate),
-                          style: AppTypography.sans(
-                            size: 14,
-                            weight: FontWeight.w600,
-                            color: c.tx,
-                          ),
-                        ),
-                        Text(
-                          days == 0
-                              ? 'Renews today!'
-                              : days == 1
-                                  ? 'Renews tomorrow'
-                                  : 'Renews in $days days',
-                          style: AppTypography.sans(size: 11, color: c.mu),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: c.c1,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: c.ln),
-                    ),
-                    child: Text(
-                      'Change',
-                      style: AppTypography.sans(size: 11, color: c.ac),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final d in [7, 14, 30, 365])
-                AppPill(
-                  label: d == 365 ? '1 year' : '$d days',
-                  active: days == d,
-                  onTap: () => setState(
-                    () => _renewalDate = DateTime.now().add(Duration(days: d)),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          // Category
-          const PremiumLabel('Category'),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final cat in _categories)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: AppPill(
-                      label: cat,
-                      active: _category == cat,
-                      onTap: () => setState(() => _category = cat),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          PrimaryButton(label: 'Save changes', onTap: _save),
-          const SizedBox(height: 8),
-          AppButton(
-            label: 'Cancel subscription',
-            color: c.co,
-            centered: true,
-            onTap: _delete,
-          ),
-        ],
       ),
     );
   }
