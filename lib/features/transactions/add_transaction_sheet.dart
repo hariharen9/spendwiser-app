@@ -371,6 +371,7 @@ class _AddTransactionSheetState extends ConsumerState<_AddTransactionSheet> {
                   controller: _name,
                   hint: 'e.g. Coffee Shop, Salary, Gas Station',
                   capitalization: TextCapitalization.words,
+                  showClear: true,
                 ),
                 const SizedBox(height: 12),
                 _label(context, 'Amount *'),
@@ -501,6 +502,7 @@ class _AddTransactionSheetState extends ConsumerState<_AddTransactionSheet> {
                   controller: _note,
                   hint: 'Add any additional notes…',
                   maxLines: 3,
+                  showClear: true,
                 ),
               ],
             ),
@@ -541,6 +543,7 @@ class _Input extends StatelessWidget {
     this.prefix,
     this.large = false,
     this.capitalization = TextCapitalization.sentences,
+    this.showClear = false,
   });
 
   final TextEditingController controller;
@@ -550,6 +553,7 @@ class _Input extends StatelessWidget {
   final String? prefix;
   final bool large;
   final TextCapitalization capitalization;
+  final bool showClear;
 
   @override
   Widget build(BuildContext context) {
@@ -560,37 +564,73 @@ class _Input extends StatelessWidget {
         color: c.c2,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: TextField(
-        controller: controller,
-        keyboardType: number
-            ? const TextInputType.numberWithOptions(decimal: true)
-            : TextInputType.text,
-        inputFormatters: number
-            ? [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                LengthLimitingTextInputFormatter(12),
-              ]
-            : null,
-        maxLines: maxLines,
-        minLines: maxLines > 1 ? maxLines : 1,
-        textCapitalization: capitalization,
-        style: large
-            ? AppTypography.serif(
-                size: 32,
-                color: c.tx,
-                letterSpacing: -0.8,
-                height: 1.1,
-              )
-            : AppTypography.sans(size: 14, color: c.tx),
-        decoration: InputDecoration(
-          isDense: true,
-          contentPadding: EdgeInsets.zero,
-          border: InputBorder.none,
-          hintText: hint,
-          hintStyle: AppTypography.sans(size: 14, color: c.mu),
-          prefixText: prefix,
-          prefixStyle: AppTypography.serif(size: 26, color: c.mu),
-        ),
+      child: Row(
+        crossAxisAlignment: maxLines > 1
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: controller,
+              keyboardType: number
+                  ? const TextInputType.numberWithOptions(decimal: true)
+                  : TextInputType.text,
+              inputFormatters: number
+                  ? [
+                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                      LengthLimitingTextInputFormatter(12),
+                    ]
+                  : null,
+              maxLines: maxLines,
+              minLines: maxLines > 1 ? maxLines : 1,
+              textCapitalization: capitalization,
+              style: large
+                  ? AppTypography.serif(
+                      size: 32,
+                      color: c.tx,
+                      letterSpacing: -0.8,
+                      height: 1.1,
+                    )
+                  : AppTypography.sans(size: 14, color: c.tx),
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+                border: InputBorder.none,
+                hintText: hint,
+                hintStyle: AppTypography.sans(size: 14, color: c.mu),
+                prefixText: prefix,
+                prefixStyle: AppTypography.serif(size: 26, color: c.mu),
+              ),
+            ),
+          ),
+          if (showClear)
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) {
+                if (value.text.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      Haptics.light();
+                      controller.clear();
+                    },
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: c.mu.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: SpendIcon('closeSmall', size: 12, color: c.mu),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
       ),
     );
   }

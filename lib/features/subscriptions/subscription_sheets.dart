@@ -6,14 +6,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/state/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/utils/category_aliases.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/date_helpers.dart';
+import '../../core/widgets/app_bottom_sheet.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_icons.dart';
 import '../../core/widgets/app_pill.dart';
+import '../../core/widgets/app_select.dart';
 import '../../core/widgets/money_text.dart';
 import '../../core/widgets/premium_sheet.dart';
+import '../../core/widgets/pressable.dart';
 import '../../data/models/subscription.dart';
+import '../../data/models/transaction.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Shared helpers
@@ -126,6 +131,14 @@ class _SubscriptionFormState extends ConsumerState<_SubscriptionForm> {
         : 'Entertainment';
     _active = sub?.active ?? true;
     _yearly = sub?.frequency == RecurringFrequency.yearly;
+    if (sub != null) {
+      final recurring = ref
+          .read(financeSnapshotProvider)
+          .recurring
+          .where((r) => r.id == sub.recurringId || r.id == sub.id)
+          .firstOrNull;
+      _accountId = recurring?.accountId;
+    }
   }
 
   @override
@@ -140,11 +153,43 @@ class _SubscriptionFormState extends ConsumerState<_SubscriptionForm> {
 
   double get _monthlyEquivalent => _yearly ? _priceValue / 12 : _priceValue;
 
+  DateTime _addMonths(DateTime date, int months) {
+    final totalMonths = date.year * 12 + (date.month - 1) + months;
+    final year = totalMonths ~/ 12;
+    final month = (totalMonths % 12) + 1;
+    final lastDay = DateTime(year, month + 1, 0).day;
+    return DateTime(year, month, date.day.clamp(1, lastDay));
+  }
+
   DateTime _addYears(DateTime date, int years) {
     final day = date.day;
     final first = DateTime(date.year + years, date.month, 1);
     final lastDay = DateTime(first.year, first.month + 1, 0).day;
     return DateTime(first.year, first.month, day.clamp(1, lastDay));
+  }
+
+  DateTime _nextCycleDate(DateTime from) =>
+      _yearly ? _addYears(from, 1) : _addMonths(from, 1);
+
+  Future<void> _openMarkPaid() async {
+    final sub = widget.existing;
+    if (sub == null) return;
+    final paid = await showMarkSubscriptionPaidSheet(
+      context,
+      sub.copyWith(
+        name: _name.text.trim().isEmpty ? sub.name : _name.text.trim(),
+        price: _priceValue > 0 ? _priceValue : sub.price,
+        category: _category,
+        renewalDate: _renewal,
+        frequency: _yearly
+            ? RecurringFrequency.yearly
+            : RecurringFrequency.monthly,
+      ),
+      initialAccountId: _accountId,
+    );
+    if (paid == true && mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _save() async {
@@ -278,11 +323,20 @@ class _SubscriptionFormState extends ConsumerState<_SubscriptionForm> {
           icon: 'subscriptions',
           title: _isEdit ? 'Edit subscription' : 'Add subscription',
           subtitle: _isEdit
-              ? 'Update the price, renewal date or pause it.'
+              ? 'Update the price, renewal date or log a payment.'
               : 'Track a recurring charge and never overpay for one you forgot.',
           accent: c.ac,
         ),
         const SizedBox(height: 16),
+
+        if (_isEdit) ...[
+          _MarkPaidBanner(
+            price: _priceValue > 0 ? _priceValue : widget.existing!.price,
+            nextDate: _nextCycleDate(_renewal),
+            onTap: _openMarkPaid,
+          ),
+          const SizedBox(height: 16),
+        ],
 
         if (!_isEdit) ...[
           const PremiumLabel('Popular picks'),
@@ -651,6 +705,392 @@ Future<void> showEditSubscriptionSheet(
       form: _SubscriptionForm(existing: subscription),
     ),
   );
+}
+
+Future<bool?> showMarkSubscriptionPaidSheet(
+  BuildContext context,
+  Subscription subscription, {
+  String? initialAccountId,
+}) {
+  return showAppSheet<bool>(
+    context,
+    (_) => _MarkSubscriptionPaidSheet(
+      subscription: subscription,
+      initialAccountId: initialAccountId,
+    ),
+  );
+}
+
+class _MarkPaidBanner extends StatelessWidget {
+  const _MarkPaidBanner({
+    required this.price,
+    required this.nextDate,
+    required this.onTap,
+  });
+
+  final double price;
+  final DateTime nextDate;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [c.ac.withValues(alpha: 0.16), c.c2],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: c.ac.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          children: [
+            IconTile(icon: 'check', color: c.ac, size: 38),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Mark cycle as paid',
+                    style: AppTypography.sans(
+                      size: 14,
+                      weight: FontWeight.w600,
+                      color: c.tx,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Log ${rupee(price)} & move renewal to ${shortDate(nextDate)}',
+                    style: AppTypography.sans(size: 11, color: c.mu),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: c.ac,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                'Log',
+                style: AppTypography.sans(
+                  size: 12,
+                  weight: FontWeight.w600,
+                  color: c.aci,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkSubscriptionPaidSheet extends ConsumerStatefulWidget {
+  const _MarkSubscriptionPaidSheet({
+    required this.subscription,
+    this.initialAccountId,
+  });
+
+  final Subscription subscription;
+  final String? initialAccountId;
+
+  @override
+  ConsumerState<_MarkSubscriptionPaidSheet> createState() =>
+      _MarkSubscriptionPaidSheetState();
+}
+
+class _MarkSubscriptionPaidSheetState
+    extends ConsumerState<_MarkSubscriptionPaidSheet> {
+  late final TextEditingController _amount;
+  late DateTime _paidDate;
+  late bool _logToLedger;
+  late String _source;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final sub = widget.subscription;
+    _amount = TextEditingController(
+      text: sub.price == sub.price.roundToDouble()
+          ? sub.price.round().toString()
+          : sub.price.toStringAsFixed(2),
+    );
+    _paidDate = dateOnly(DateTime.now());
+    _logToLedger = true;
+
+    final snapshot = ref.read(financeSnapshotProvider);
+    final defaultAcc = ref.read(userProfileRepositoryProvider)?.defaultAccountId;
+    final preferredId = widget.initialAccountId ?? defaultAcc;
+    if (preferredId != null && snapshot.cards.any((c) => c.id == preferredId)) {
+      _source = 'c:$preferredId';
+    } else if (preferredId != null &&
+        snapshot.accounts.any((a) => a.id == preferredId)) {
+      _source = 'a:$preferredId';
+    } else if (snapshot.accounts.isNotEmpty) {
+      _source = 'a:${snapshot.accounts.first.id}';
+    } else if (snapshot.cards.isNotEmpty) {
+      _source = 'c:${snapshot.cards.first.id}';
+    } else {
+      _source = '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  DateTime _advanceRenewal(DateTime current) {
+    final yearly = widget.subscription.frequency == RecurringFrequency.yearly;
+    if (yearly) {
+      final first = DateTime(current.year + 1, current.month, 1);
+      final lastDay = DateTime(first.year, first.month + 1, 0).day;
+      return DateTime(first.year, first.month, current.day.clamp(1, lastDay));
+    }
+    final totalMonths = current.year * 12 + (current.month - 1) + 1;
+    final year = totalMonths ~/ 12;
+    final month = (totalMonths % 12) + 1;
+    final lastDay = DateTime(year, month + 1, 0).day;
+    return DateTime(year, month, current.day.clamp(1, lastDay));
+  }
+
+  DateTime get _nextRenewal {
+    final base = widget.subscription.renewalDate != null
+        ? dateOnly(widget.subscription.renewalDate!)
+        : _paidDate;
+    var next = _advanceRenewal(base);
+    final today = dateOnly(DateTime.now());
+    while (!next.isAfter(today)) {
+      next = _advanceRenewal(next);
+    }
+    return next;
+  }
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _paidDate.isAfter(now) ? now : _paidDate,
+      firstDate: DateTime(2020),
+      lastDate: now,
+      builder: (context, child) {
+        final c = context.spend;
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: Theme.of(context).colorScheme.copyWith(
+              primary: c.ac,
+              surface: c.c1,
+              onSurface: c.tx,
+            ),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+    );
+    if (picked != null) setState(() => _paidDate = dateOnly(picked));
+  }
+
+  Future<void> _confirm() async {
+    if (_saving) return;
+    final amount = double.tryParse(_amount.text.replaceAll(',', '')) ?? 0;
+    if (_logToLedger && amount <= 0) {
+      ref.read(toastProvider.notifier).show('Enter a valid amount');
+      return;
+    }
+    setState(() => _saving = true);
+
+    final sub = widget.subscription;
+    final nextDate = _nextRenewal;
+    try {
+      if (_logToLedger) {
+        final categories = ref.read(settingsProvider).categories.keys;
+        final category = resolveCategoryName(sub.category, categories);
+        final isCard = _source.startsWith('c:');
+        final sourceId = _source.length > 2 ? _source.substring(2) : null;
+
+        await ref.read(transactionRepositoryProvider).addTransaction(
+          TransactionDraft(
+            merchant: sub.name,
+            category: category,
+            amount: -amount,
+            date: DateTime(_paidDate.year, _paidDate.month, _paidDate.day, 12),
+            addedAt: DateTime.now(),
+            accountId: isCard ? null : sourceId,
+            cardId: isCard ? sourceId : null,
+            note: 'Subscription renewal',
+          ),
+        );
+      }
+
+      await ref.read(subscriptionRepositoryProvider).updateSubscription(
+        sub.copyWith(
+          renewsInDays: _daysUntil(nextDate),
+          renewalDate: nextDate,
+        ),
+      );
+    } catch (error) {
+      if (mounted) setState(() => _saving = false);
+      ref.read(toastProvider.notifier).show('Could not update subscription: $error');
+      return;
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).pop(true);
+    ref.read(toastProvider.notifier).show(
+      _logToLedger
+          ? 'Logged ${sub.name} ${rupee(amount)} · next ${shortDate(nextDate)}'
+          : '${sub.name} marked paid · next ${shortDate(nextDate)}',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    final snapshot = ref.watch(financeSnapshotProvider);
+    final today = dateOnly(DateTime.now());
+    final yesterday = today.subtract(const Duration(days: 1));
+    final dueDate = widget.subscription.renewalDate != null
+        ? dateOnly(widget.subscription.renewalDate!)
+        : null;
+
+    final sources = <AppSelectOption<String>>[
+      for (final account in snapshot.accounts)
+        AppSelectOption(
+          'a:${account.id}',
+          '${account.name} (${rupee(account.balance)})',
+        ),
+      for (final card in snapshot.cards)
+        AppSelectOption(
+          'c:${card.id}',
+          '${card.name} (${rupee(card.outstanding)} due)',
+        ),
+      if (snapshot.accounts.isEmpty && snapshot.cards.isEmpty)
+        const AppSelectOption('', 'No account'),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PremiumSheetHeader(
+          icon: 'check',
+          title: 'Mark ${widget.subscription.name} paid',
+          subtitle: 'Record this cycle and advance the next renewal date.',
+          accent: c.ac,
+        ),
+        const SizedBox(height: 16),
+
+        PremiumToggleRow(
+          title: 'Log transaction to ledger',
+          subtitle: _logToLedger
+              ? 'Creates an expense entry and updates account balance'
+              : 'Only advances the renewal date (already logged)',
+          value: _logToLedger,
+          onChanged: (value) => setState(() => _logToLedger = value),
+        ),
+        const SizedBox(height: 12),
+
+        if (_logToLedger) ...[
+          const PremiumLabel('Amount paid', requiredField: true),
+          PremiumField(
+            controller: _amount,
+            hint: '0',
+            number: true,
+            large: true,
+            prefix: '₹ ',
+          ),
+          const SizedBox(height: 14),
+
+          const PremiumLabel('Paid on'),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              AppPill(
+                label: 'Today',
+                active: _sameDay(_paidDate, today),
+                onTap: () => setState(() => _paidDate = today),
+              ),
+              AppPill(
+                label: 'Yesterday',
+                active: _sameDay(_paidDate, yesterday),
+                onTap: () => setState(() => _paidDate = yesterday),
+              ),
+              if (dueDate != null &&
+                  !dueDate.isAfter(today) &&
+                  !_sameDay(dueDate, today) &&
+                  !_sameDay(dueDate, yesterday))
+                AppPill(
+                  label: 'Due date (${shortDate(dueDate)})',
+                  active: _sameDay(_paidDate, dueDate),
+                  onTap: () => setState(() => _paidDate = dueDate),
+                ),
+              AppPill(
+                label: shortDate(_paidDate),
+                active: false,
+                onTap: _pickDate,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          const PremiumLabel('Paid from'),
+          AppSelect<String>(
+            value: _source,
+            hint: 'Choose account or card',
+            options: sources,
+            onChanged: (value) => setState(() => _source = value ?? ''),
+          ),
+          const SizedBox(height: 14),
+        ],
+
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: c.c2,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: c.ln),
+          ),
+          child: Row(
+            children: [
+              SpendIcon('calendar', size: 16, color: c.ac),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Next renewal moves to ${shortDate(_nextRenewal)}',
+                  style: AppTypography.sans(size: 13, color: c.tx),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        PrimaryButton(
+          label: _saving
+              ? 'Saving…'
+              : _logToLedger
+              ? 'Log payment & renew'
+              : 'Mark as paid',
+          onTap: _confirm,
+        ),
+      ],
+    );
+  }
 }
 
 class _SubscriptionSheetHost extends StatelessWidget {
