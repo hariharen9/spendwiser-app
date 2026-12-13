@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/state/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/skin/spend_skin.dart';
 import '../../core/utils/category_aliases.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/date_helpers.dart';
@@ -1101,6 +1102,7 @@ class _SubscriptionSheetHost extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final media = MediaQuery.of(context);
     return Padding(
       padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
@@ -1108,8 +1110,14 @@ class _SubscriptionSheetHost extends StatelessWidget {
         constraints: BoxConstraints(maxHeight: media.size.height * 0.9),
         decoration: BoxDecoration(
           color: c.c1,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-          border: Border(top: BorderSide(color: c.ln)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(s.sheetRadius)),
+          border: s.isNeobrutalism
+              ? Border(
+                  top: BorderSide(color: s.border, width: s.borderWidth),
+                  left: BorderSide(color: s.border, width: s.borderWidth),
+                  right: BorderSide(color: s.border, width: s.borderWidth),
+                )
+              : Border(top: BorderSide(color: c.ln)),
         ),
         child: SafeArea(
           top: false,
@@ -1122,10 +1130,10 @@ class _SubscriptionSheetHost extends StatelessWidget {
               children: [
                 Center(
                   child: Container(
-                    width: 40,
-                    height: 4,
+                    width: s.isNeobrutalism ? 48 : 40,
+                    height: s.isNeobrutalism ? 5 : 4,
                     decoration: BoxDecoration(
-                      color: c.c2,
+                      color: s.isNeobrutalism ? s.border : c.c2,
                       borderRadius: BorderRadius.circular(9),
                     ),
                   ),

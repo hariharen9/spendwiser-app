@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'skin/spend_skin.dart';
+
 /// Exact tokens extracted from the Spendwiser reference prototype.
 abstract final class AppColors {
   // Dark theme (default)
@@ -142,6 +144,21 @@ class SpendColors extends ThemeExtension<SpendColors> {
   final Color co;
   final Color out;
   final bool dark;
+
+  factory SpendColors.fromSkin(SpendSkin skin) => SpendColors(
+    bg: skin.canvas,
+    c1: skin.surface,
+    c2: skin.surfaceAlt,
+    tx: skin.ink,
+    mu: skin.muted,
+    ln: skin.border,
+    ac: skin.primary,
+    ac2: skin.primarySecondary,
+    aci: skin.onPrimary,
+    co: skin.danger,
+    out: skin.shadowColor,
+    dark: skin.dark,
+  );
 
   factory SpendColors.dark(Color accent) => SpendColors(
     bg: AppColors.bg,

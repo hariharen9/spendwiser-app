@@ -1,4 +1,4 @@
-﻿part of '../home_screen.dart';
+part of '../home_screen.dart';
 
 class _CaptureBar extends ConsumerStatefulWidget {
   const _CaptureBar({required this.snapshot});
@@ -145,15 +145,20 @@ class _CaptureBarState extends ConsumerState<_CaptureBar> {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return Container(
-      height: 48,
+      height: 50,
       margin: const EdgeInsets.only(top: 16),
       padding: const EdgeInsets.only(left: 16, right: 6),
       decoration: BoxDecoration(
         color: c.c1,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: c.ln),
-        gradient: c.dark ? c.cardGradient : null,
+        borderRadius: BorderRadius.circular(s.isNeobrutalism ? s.cardRadius : 18),
+        border: Border.all(
+          color: s.isNeobrutalism ? s.border : c.ln,
+          width: s.borderWidth,
+        ),
+        gradient: s.useGradients && c.dark ? c.cardGradient : null,
+        boxShadow: s.isNeobrutalism ? s.cardShadow : null,
       ),
       alignment: Alignment.center,
       child: Row(
@@ -188,6 +193,12 @@ class _CaptureBarState extends ConsumerState<_CaptureBar> {
               decoration: BoxDecoration(
                 color: c.ac,
                 borderRadius: BorderRadius.circular(13),
+                border: context.skin.isNeobrutalism
+                    ? Border.all(
+                        color: context.skin.border,
+                        width: context.skin.thinBorderWidth,
+                      )
+                    : null,
               ),
               alignment: Alignment.center,
               child: Text(
@@ -224,6 +235,12 @@ class _RoundIconButton extends StatelessWidget {
         decoration: BoxDecoration(
           color: c.c2,
           borderRadius: BorderRadius.circular(13),
+          border: context.skin.isNeobrutalism
+              ? Border.all(
+                  color: context.skin.border,
+                  width: context.skin.thinBorderWidth,
+                )
+              : null,
         ),
         alignment: Alignment.center,
         child: SpendIcon(icon, size: 18, color: c.tx),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/skin/spend_skin.dart';
 import 'pressable.dart';
 
 /// 22px rounded surface with subtle border, glass gradient and soft shadow.
@@ -37,21 +38,29 @@ class AppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
-    final borderRadius = BorderRadius.circular(radius);
+    final s = context.skin;
+    final effectiveRadius = s.isNeobrutalism && radius == 22
+        ? s.cardRadius
+        : radius;
+    final borderRadius = BorderRadius.circular(effectiveRadius);
     final decoration = BoxDecoration(
-      color: gradient == null ? (color ?? c.c1) : null,
-      gradient: gradient ?? (c.dark ? c.cardGradient : null),
+      color: gradient == null || !s.useGradients ? (color ?? c.c1) : null,
+      gradient: s.useGradients
+          ? (gradient ?? (c.dark ? c.cardGradient : null))
+          : null,
       borderRadius: borderRadius,
-      border: border ?? Border.all(color: c.ln, width: 1),
+      border: border ?? Border.all(color: c.ln, width: s.borderWidth),
       boxShadow: shadow
-          ? [
-              BoxShadow(
-                color: c.shadow,
-                blurRadius: 36,
-                spreadRadius: -22,
-                offset: const Offset(0, 16),
-              ),
-            ]
+          ? (s.isNeobrutalism
+                ? s.cardShadow
+                : [
+                    BoxShadow(
+                      color: c.shadow,
+                      blurRadius: 36,
+                      spreadRadius: -22,
+                      offset: const Offset(0, 16),
+                    ),
+                  ])
           : null,
     );
 
@@ -65,15 +74,16 @@ class AppCard extends StatelessWidget {
     if (dashed) {
       content = CustomPaint(
         painter: DashedRoundedBorderPainter(
-          color: c.mu.withValues(alpha: 0.55),
-          radius: radius,
-          dash: 5,
+          color: s.isNeobrutalism ? s.border : c.mu.withValues(alpha: 0.55),
+          radius: effectiveRadius,
+          dash: s.isNeobrutalism ? 7 : 5,
           gap: 5,
+          strokeWidth: s.isNeobrutalism ? s.thinBorderWidth : 1,
         ),
         child: Container(
           padding: padding,
           decoration: BoxDecoration(
-            color: color ?? (c.dark ? c.c1 : c.c1),
+            color: color ?? c.c1,
             borderRadius: borderRadius,
           ),
           child: child,
@@ -99,19 +109,21 @@ class DashedRoundedBorderPainter extends CustomPainter {
     required this.radius,
     this.dash = 4,
     this.gap = 4,
+    this.strokeWidth = 1,
   });
 
   final Color color;
   final double radius;
   final double dash;
   final double gap;
+  final double strokeWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
+      ..strokeWidth = strokeWidth;
     final rrect = RRect.fromRectAndRadius(
       Offset.zero & size,
       Radius.circular(radius),
@@ -155,7 +167,23 @@ class GlowCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final glow = color ?? c.ac;
+
+    if (s.isNeobrutalism) {
+      return Container(
+        margin: margin,
+        padding: padding,
+        decoration: BoxDecoration(
+          color: color ?? c.c1,
+          borderRadius: BorderRadius.circular(s.heroRadius),
+          border: Border.all(color: s.border, width: s.borderWidth),
+          boxShadow: s.cardShadow,
+        ),
+        child: child,
+      );
+    }
+
     return Container(
       margin: margin,
       decoration: BoxDecoration(

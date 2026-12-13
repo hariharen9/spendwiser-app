@@ -8,6 +8,7 @@ import '../../core/state/providers.dart';
 import '../../core/state/sms_provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/skin/spend_skin.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/widgets/app_icons.dart';
 import '../../core/widgets/app_pill.dart';
@@ -126,46 +127,48 @@ class _OrbLauncherState extends ConsumerState<OrbLauncher>
         )
         .toList();
 
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-        child: ColoredBox(
-          color: c.bg.withValues(alpha: 0.72),
-          child: SafeArea(
-            bottom: false,
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                16,
-                MediaQuery.paddingOf(context).top > 40
-                    ? MediaQuery.paddingOf(context).top + 6
-                    : 50,
-                16,
-                130,
-              ),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-                  final column = (width - 16) / 3;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _FadeSlide(
-                        animation: _entrance,
-                        interval: const Interval(
-                          0,
-                          0.28,
-                          curve: Curves.easeOut,
-                        ),
-                        offset: const Offset(0, -12),
-                        child: Container(
-                          height: 48,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          decoration: BoxDecoration(
-                            color: c.c1,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: c.ln),
-                          ),
+    final s = context.skin;
+    final scrollContent = SafeArea(
+      bottom: false,
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          MediaQuery.paddingOf(context).top > 40
+              ? MediaQuery.paddingOf(context).top + 6
+              : 50,
+          16,
+          130,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final column = (width - 16) / 3;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _FadeSlide(
+                  animation: _entrance,
+                  interval: const Interval(
+                    0,
+                    0.28,
+                    curve: Curves.easeOut,
+                  ),
+                  offset: const Offset(0, -12),
+                  child: Container(
+                    height: 48,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    decoration: BoxDecoration(
+                      color: c.c1,
+                      borderRadius: BorderRadius.circular(
+                        s.isNeobrutalism ? s.cardRadius : 20,
+                      ),
+                      border: Border.all(
+                        color: s.isNeobrutalism ? s.border : c.ln,
+                        width: s.isNeobrutalism ? s.borderWidth : 1,
+                      ),
+                      boxShadow: s.isNeobrutalism ? s.cardShadow : null,
+                    ),
                           child: Row(
                             children: [
                               SpendIcon('search', size: 18, color: c.mu),
@@ -329,10 +332,20 @@ class _OrbLauncherState extends ConsumerState<OrbLauncher>
                 },
               ),
             ),
+          );
+
+    if (s.useBlur) {
+      return ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+          child: ColoredBox(
+            color: c.bg.withValues(alpha: 0.72),
+            child: scrollContent,
           ),
         ),
-      ),
-    );
+      );
+    }
+    return ColoredBox(color: s.canvas, child: scrollContent);
   }
 
   Widget _buildBento(
@@ -459,6 +472,7 @@ class _OrbLauncherState extends ConsumerState<OrbLauncher>
     required String settingsLabel,
   }) {
     final c = context.spend;
+    final s = context.skin;
     final current = module == widget.current;
     final fullWidth = module.fullWidth;
     final tileHeight = height ?? (fullWidth ? 56.0 : 96.0);
@@ -467,14 +481,21 @@ class _OrbLauncherState extends ConsumerState<OrbLauncher>
     final huge = tileHeight >= 150;
     final compact = dense || (!featured && tileHeight < 92);
     final alert = _hasAlert(module, snapshot);
-    final fg = current ? c.aci : c.tx;
-    final subColor = current ? c.aci.withValues(alpha: 0.7) : c.mu;
+    final neoTileBg = current ? s.primary : s.bentoColor(index);
+    final fg = s.isNeobrutalism
+        ? s.bentoInk
+        : (current ? c.aci : c.tx);
+    final subColor = s.isNeobrutalism
+        ? s.bentoInk.withValues(alpha: 0.78)
+        : (current ? c.aci.withValues(alpha: 0.7) : c.mu);
     final iconSize = huge
         ? 38.0
         : (featured ? 34.0 : (compact ? 26.0 : 30.0));
-    final radius = fullWidth
-        ? 20.0
-        : (huge ? 28.0 : (featured ? 26.0 : (compact ? 20.0 : 24.0)));
+    final radius = s.isNeobrutalism
+        ? s.cardRadius
+        : (fullWidth
+              ? 20.0
+              : (huge ? 28.0 : (featured ? 26.0 : (compact ? 20.0 : 24.0))));
 
     final labelStyle = isWide || featured
         ? AppTypography.sans(
@@ -517,13 +538,19 @@ class _OrbLauncherState extends ConsumerState<OrbLauncher>
                   : (featured ? 14 : (compact ? 8 : 10)),
             ),
       decoration: BoxDecoration(
-        color: current
-            ? c.ac
-            : (c.dark
-                  ? c.c1.withValues(alpha: 0.88)
-                  : c.c1.withValues(alpha: 0.9)),
+        color: s.isNeobrutalism
+            ? neoTileBg
+            : (current
+                  ? c.ac
+                  : (c.dark
+                        ? c.c1.withValues(alpha: 0.88)
+                        : c.c1.withValues(alpha: 0.9))),
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: current ? c.ac : c.ln),
+        border: Border.all(
+          color: s.isNeobrutalism ? s.border : (current ? c.ac : c.ln),
+          width: s.isNeobrutalism ? s.borderWidth : 1,
+        ),
+        boxShadow: s.isNeobrutalism ? s.cardShadow : null,
       ),
       child: fullWidth
           ? Row(

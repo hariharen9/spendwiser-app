@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/skin/spend_skin.dart';
 
 /// The immersive, slowly drifting colour field behind every screen.
 ///
@@ -69,6 +70,10 @@ class _AtmosphereBackgroundState extends State<AtmosphereBackground>
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
+    if (!s.useAtmosphere) {
+      return ColoredBox(color: s.canvas, child: widget.child);
+    }
     return AnimatedBuilder(
       animation: Listenable.merge([_drift, _color]),
       builder: (context, child) {

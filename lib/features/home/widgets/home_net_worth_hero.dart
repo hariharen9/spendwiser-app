@@ -34,26 +34,34 @@ class _NetWorthHero extends ConsumerWidget {
     const expenseRed = Color(0xFFEF4444);
     final trendColor = isNetPositive ? incomeGreen : expenseRed;
 
+    final s = context.skin;
+    final heroInk = s.isNeobrutalism ? s.bentoInk : c.tx;
+    final heroMuted = s.isNeobrutalism
+        ? s.bentoInk.withValues(alpha: 0.72)
+        : c.mu;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         GlowCard(
+          color: s.isNeobrutalism ? s.primary : null,
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
           glowStrength: 0.3,
           child: Stack(
             children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: _BalanceTrendSparkline(
-                      snapshot: snapshot,
-                      currentBalance: balance,
-                      excludedIds: excluded,
-                      color: trendColor,
+              if (!s.isNeobrutalism)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: RepaintBoundary(
+                      child: _BalanceTrendSparkline(
+                        snapshot: snapshot,
+                        currentBalance: balance,
+                        excludedIds: excluded,
+                        color: trendColor,
+                      ),
                     ),
                   ),
                 ),
-              ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -63,14 +71,16 @@ class _NetWorthHero extends ConsumerWidget {
                         width: 5,
                         height: 5,
                         decoration: BoxDecoration(
-                          color: trendColor,
+                          color: s.isNeobrutalism ? s.bentoInk : trendColor,
                           shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: trendColor.withValues(alpha: 0.45),
-                              blurRadius: 8,
-                            ),
-                          ],
+                          boxShadow: s.isNeobrutalism
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: trendColor.withValues(alpha: 0.45),
+                                    blurRadius: 8,
+                                  ),
+                                ],
                         ),
                       ),
                       const SizedBox(width: 7),
@@ -78,7 +88,7 @@ class _NetWorthHero extends ConsumerWidget {
                         'CURRENT BALANCE',
                         style: AppTypography.sans(
                           size: 11,
-                          color: c.mu,
+                          color: heroMuted,
                           letterSpacing: 1.32,
                         ),
                       ),
@@ -90,8 +100,13 @@ class _NetWorthHero extends ConsumerWidget {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: trendColor.withValues(alpha: 0.12),
+                            color: s.isNeobrutalism
+                                ? Colors.white.withValues(alpha: 0.75)
+                                : trendColor.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(6),
+                            border: s.isNeobrutalism
+                                ? Border.all(color: s.bentoInk, width: 1.5)
+                                : null,
                           ),
                           child: Text(
                             '${isNetPositive ? '+' : ''}${formatINR(flow.saved)} this mo',
@@ -100,7 +115,7 @@ class _NetWorthHero extends ConsumerWidget {
                             style: AppTypography.sans(
                               size: 10,
                               weight: FontWeight.w600,
-                              color: trendColor,
+                              color: s.isNeobrutalism ? s.bentoInk : trendColor,
                             ),
                           ),
                         ),
@@ -126,7 +141,7 @@ class _NetWorthHero extends ConsumerWidget {
                             child: SpendIcon(
                               hideBalances ? 'eyeOff' : 'eye',
                               size: 15,
-                              color: c.mu,
+                              color: heroMuted,
                             ),
                           ),
                         ),
@@ -136,7 +151,13 @@ class _NetWorthHero extends ConsumerWidget {
                         onTap: onInsights,
                         child: Text(
                           'Insights →',
-                          style: AppTypography.sans(size: 12, color: c.ac),
+                          style: AppTypography.sans(
+                            size: 12,
+                            color: s.isNeobrutalism ? s.bentoInk : c.ac,
+                            weight: s.isNeobrutalism
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                          ),
                         ),
                       ),
                     ],
@@ -147,30 +168,32 @@ class _NetWorthHero extends ConsumerWidget {
                     style:
                         AppTypography.serif(
                           size: 50,
-                          color: c.tx,
+                          color: heroInk,
                           letterSpacing: -1,
                           height: 1.05,
                         ).copyWith(
-                          shadows: [
-                            Shadow(
-                              color: trendColor.withValues(
-                                alpha: c.dark ? 0.22 : 0.12,
-                              ),
-                              blurRadius: 20,
-                            ),
-                          ],
+                          shadows: context.skin.useGradients
+                              ? [
+                                  Shadow(
+                                    color: trendColor.withValues(
+                                      alpha: c.dark ? 0.22 : 0.12,
+                                    ),
+                                    blurRadius: 20,
+                                  ),
+                                ]
+                              : null,
                         ),
                   ),
                   const SizedBox(height: 3),
                   Row(
                     children: [
-                      SpendIcon('accounts', size: 12, color: c.mu),
+                      SpendIcon('accounts', size: 12, color: heroMuted),
                       const SizedBox(width: 5),
                       Text(
                         balanceAccounts.isEmpty
                             ? 'Bank + cash · no accounts yet'
                             : 'Bank + cash · ${balanceAccounts.length} account${balanceAccounts.length == 1 ? '' : 's'}',
-                        style: AppTypography.sans(size: 11, color: c.mu),
+                        style: AppTypography.sans(size: 11, color: heroMuted),
                       ),
                     ],
                   ),
@@ -362,6 +385,7 @@ class _Trio extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = context.skin;
     return Row(
       children: [
         Expanded(
@@ -369,6 +393,9 @@ class _Trio extends StatelessWidget {
             label: 'Income',
             amount: flow.income,
             formatter: compactINR,
+            backgroundColor: s.isNeobrutalism ? s.bentoColor(2) : null,
+            labelColor: s.isNeobrutalism ? s.bentoInk.withValues(alpha: 0.75) : null,
+            valueColor: s.isNeobrutalism ? s.bentoInk : null,
           ),
         ),
         const SizedBox(width: 8),
@@ -377,6 +404,9 @@ class _Trio extends StatelessWidget {
             label: 'Spent',
             amount: flow.expense,
             formatter: compactINR,
+            backgroundColor: s.isNeobrutalism ? s.bentoColor(1) : null,
+            labelColor: s.isNeobrutalism ? s.bentoInk.withValues(alpha: 0.75) : null,
+            valueColor: s.isNeobrutalism ? s.bentoInk : null,
           ),
         ),
         const SizedBox(width: 8),
@@ -385,7 +415,9 @@ class _Trio extends StatelessWidget {
             label: 'Saved',
             amount: flow.savingsRate.toDouble(),
             formatter: (value) => '${value.round()}%',
-            valueColor: context.spend.ac,
+            backgroundColor: s.isNeobrutalism ? s.bentoColor(3) : null,
+            labelColor: s.isNeobrutalism ? s.bentoInk.withValues(alpha: 0.75) : null,
+            valueColor: s.isNeobrutalism ? s.bentoInk : context.spend.ac,
           ),
         ),
       ],

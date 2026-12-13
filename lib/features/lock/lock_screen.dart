@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/state/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/skin/spend_skin.dart';
 import '../../core/widgets/app_icons.dart';
 import '../../core/widgets/pressable.dart';
 
@@ -408,6 +409,7 @@ class _NumButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return SizedBox(
       width: 72,
       height: 72,
@@ -417,24 +419,28 @@ class _NumButton extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: c.c1.withValues(alpha: 0.9),
-            border: Border.all(color: c.ln.withValues(alpha: 0.6)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.04),
-                blurRadius: 4,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            color: s.isNeobrutalism ? c.c1 : c.c1.withValues(alpha: 0.9),
+            border: Border.all(
+              color: s.isNeobrutalism ? s.border : c.ln.withValues(alpha: 0.6),
+              width: s.isNeobrutalism ? s.borderWidth : 1,
+            ),
+            boxShadow: s.isNeobrutalism
+                ? s.hardShadow(offset: const Offset(3, 3))
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.04),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
           ),
           alignment: Alignment.center,
           child: Text(
             text,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'DMSans',
-              fontSize: 26,
-              fontWeight: FontWeight.w500,
+            style: AppTypography.sans(
+              size: 26,
+              weight: s.isNeobrutalism ? FontWeight.w800 : FontWeight.w500,
               height: 1.0,
               color: onTap == null ? c.mu.withValues(alpha: 0.4) : c.tx,
             ),

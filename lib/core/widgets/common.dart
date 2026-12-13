@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/skin/spend_skin.dart';
 import '../utils/currency_formatter.dart';
 import 'app_button.dart';
 import 'app_card.dart';
@@ -123,35 +124,53 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
+    final content = Column(
+      children: [
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: AppTypography.serif(size: 26, color: c.tx),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: AppTypography.sans(size: 14, color: c.mu),
+        ),
+        if (actionLabel != null) ...[
+          const SizedBox(height: 16),
+          AppButton(
+            label: actionLabel!,
+            onTap: onAction,
+            primary: true,
+            centered: true,
+            margin: EdgeInsets.zero,
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          ),
+        ],
+      ],
+    );
+
+    if (s.isNeobrutalism) {
+      return Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+        decoration: BoxDecoration(
+          color: c.c1,
+          borderRadius: BorderRadius.circular(s.cardRadius),
+          border: Border.all(color: s.border, width: s.borderWidth),
+          boxShadow: s.cardShadow,
+        ),
+        alignment: Alignment.center,
+        child: content,
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 34),
       alignment: Alignment.center,
-      child: Column(
-        children: [
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: AppTypography.serif(size: 26, color: c.tx),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: AppTypography.sans(size: 14, color: c.mu),
-          ),
-          if (actionLabel != null) ...[
-            const SizedBox(height: 16),
-            AppButton(
-              label: actionLabel!,
-              onTap: onAction,
-              primary: true,
-              centered: true,
-              margin: EdgeInsets.zero,
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            ),
-          ],
-        ],
-      ),
+      child: content,
     );
   }
 }
@@ -164,6 +183,8 @@ class MetricTile extends StatelessWidget {
     this.amount,
     this.formatter,
     this.valueColor,
+    this.backgroundColor,
+    this.labelColor,
     this.icon,
     this.padding = const EdgeInsets.all(12),
   }) : assert(value != null || amount != null);
@@ -173,19 +194,29 @@ class MetricTile extends StatelessWidget {
   final double? amount;
   final String Function(double)? formatter;
   final Color? valueColor;
+  final Color? backgroundColor;
+  final Color? labelColor;
   final String? icon;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
+    final fgLabel = labelColor ?? c.mu;
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: c.c1,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: c.ln),
-        gradient: c.dark ? c.cardGradient : null,
+        color: backgroundColor ?? c.c1,
+        borderRadius: BorderRadius.circular(s.isNeobrutalism ? s.tileRadius : 18),
+        border: Border.all(
+          color: s.isNeobrutalism ? s.border : c.ln,
+          width: s.borderWidth,
+        ),
+        gradient: s.useGradients && c.dark && backgroundColor == null
+            ? c.cardGradient
+            : null,
+        boxShadow: s.isNeobrutalism ? s.hardShadow(offset: const Offset(3, 3)) : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -193,7 +224,7 @@ class MetricTile extends StatelessWidget {
           Row(
             children: [
               if (icon != null) ...[
-                SpendIcon(icon!, size: 12, color: c.mu, strokeWidth: 1.7),
+                SpendIcon(icon!, size: 12, color: fgLabel, strokeWidth: 1.7),
                 const SizedBox(width: 5),
               ],
               Flexible(
@@ -203,7 +234,7 @@ class MetricTile extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: AppTypography.sans(
                     size: 10,
-                    color: c.mu,
+                    color: fgLabel,
                     letterSpacing: 1.0,
                   ),
                 ),

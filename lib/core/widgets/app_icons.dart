@@ -3,6 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:simple_icons/simple_icons.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/skin/spend_skin.dart';
 
 /// Exact line-icon paths lifted from the Spendwiser prototype's `I` map.
 abstract final class IconPaths {
@@ -420,15 +421,27 @@ class MerchantAvatar extends StatelessWidget {
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
         'fill="none" stroke="${SpendIcon._hex(color)}" stroke-width="1.8" '
         'stroke-linecap="round" stroke-linejoin="round"><path d="$path"/></svg>';
+    final s = context.skin;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
+        color: s.isNeobrutalism ? color : color.withValues(alpha: 0.15),
         borderRadius: BorderRadius.circular(size * 0.34),
+        border: s.isNeobrutalism
+            ? Border.all(color: s.border, width: 2)
+            : null,
       ),
       alignment: Alignment.center,
-      child: SvgPicture.string(svg, width: size * 0.55, height: size * 0.55),
+      child: SvgPicture.string(
+        s.isNeobrutalism
+            ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+                  'fill="none" stroke="${SpendIcon._hex(s.bentoInk)}" stroke-width="2.1" '
+                  'stroke-linecap="round" stroke-linejoin="round"><path d="$path"/></svg>'
+            : svg,
+        width: size * 0.55,
+        height: size * 0.55,
+      ),
     );
   }
 }
@@ -450,15 +463,26 @@ class IconTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = context.skin;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: backgroundOpacity),
+        color: s.isNeobrutalism
+            ? color
+            : color.withValues(alpha: backgroundOpacity),
         borderRadius: BorderRadius.circular(size * 0.34),
+        border: s.isNeobrutalism
+            ? Border.all(color: s.border, width: 2)
+            : null,
       ),
       alignment: Alignment.center,
-      child: SpendIcon(icon, size: size * 0.55, color: color, strokeWidth: 1.9),
+      child: SpendIcon(
+        icon,
+        size: size * 0.55,
+        color: s.isNeobrutalism ? s.bentoInk : color,
+        strokeWidth: s.isNeobrutalism ? 2.2 : 1.9,
+      ),
     );
   }
 }

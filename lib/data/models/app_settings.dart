@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/skin/app_skin.dart';
 import '../../features/shell/app_module.dart';
 
 enum AppThemeMode { dark, light }
@@ -76,6 +77,7 @@ const expandedNavbarRight = <AppModule>[
 @immutable
 class AppSettings {
   const AppSettings({
+    this.skin = AppSkinId.classic,
     this.theme = AppThemeMode.dark,
     this.accent = AppColors.ac,
     this.font = AppFontMode.dmSans,
@@ -105,6 +107,7 @@ class AppSettings {
     this.cardOrder = const <String>[],
   });
 
+  final AppSkinId skin;
   final AppThemeMode theme;
   final Color accent;
   final AppFontMode font;
@@ -165,6 +168,7 @@ class AppSettings {
   String get themeLabel => isDark ? 'Dark' : 'Light';
 
   AppSettings copyWith({
+    AppSkinId? skin,
     AppThemeMode? theme,
     Color? accent,
     AppFontMode? font,
@@ -194,6 +198,7 @@ class AppSettings {
     List<String>? cardOrder,
   }) {
     return AppSettings(
+      skin: skin ?? this.skin,
       theme: theme ?? this.theme,
       accent: accent ?? this.accent,
       font: font ?? this.font,
@@ -226,6 +231,7 @@ class AppSettings {
   }
 
   Map<String, dynamic> toJson() => {
+    'skin': skin.id,
     'theme': theme.name,
     'accent': accent.toARGB32(),
     'font': font.name,
@@ -256,6 +262,7 @@ class AppSettings {
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
+    skin: AppSkinId.fromId(j['skin'] as String?),
     theme: AppThemeMode.values.firstWhere(
       (e) => e.name == j['theme'],
       orElse: () => AppThemeMode.dark,

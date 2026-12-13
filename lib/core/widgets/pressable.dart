@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../state/providers.dart';
+import '../theme/skin/spend_skin.dart';
 
-/// Subtle press-scale interaction used across cards, pills and buttons,
-/// matching the prototype's `:active { transform: scale(.97) }` behaviour.
+/// Subtle press-scale interaction for Classic, and "press into shadow"
+/// translation for Neobrutalism.
 class Pressable extends StatefulWidget {
   const Pressable({
     super.key,
@@ -39,6 +40,25 @@ class _PressableState extends State<Pressable> {
 
   @override
   Widget build(BuildContext context) {
+    final s = context.skin;
+    final body = s.pressMovesIntoShadow
+        ? AnimatedContainer(
+            duration: const Duration(milliseconds: 90),
+            curve: Curves.easeOut,
+            transform: Matrix4.translationValues(
+              _pressed ? 3 : 0,
+              _pressed ? 3 : 0,
+              0,
+            ),
+            child: widget.child,
+          )
+        : AnimatedScale(
+            scale: _pressed ? widget.scale : 1,
+            duration: const Duration(milliseconds: 110),
+            curve: Curves.easeOut,
+            child: widget.child,
+          );
+
     return GestureDetector(
       behavior: widget.behavior,
       onTapDown: (_) => _setPressed(true),
@@ -56,12 +76,7 @@ class _PressableState extends State<Pressable> {
               if (widget.haptic) Haptics.medium();
               widget.onLongPress!();
             },
-      child: AnimatedScale(
-        scale: _pressed ? widget.scale : 1,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
-        child: widget.child,
-      ),
+      child: body,
     );
   }
 }

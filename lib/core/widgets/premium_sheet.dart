@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/skin/spend_skin.dart';
 import 'app_icons.dart';
 import 'app_toggle.dart';
 
@@ -170,20 +171,30 @@ class _PremiumFieldState extends State<PremiumField> {
       ),
       decoration: BoxDecoration(
         color: c.c2,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: _focused ? c.ac.withValues(alpha: 0.55) : c.ln,
-          width: _focused ? 1.2 : 1,
+        borderRadius: BorderRadius.circular(
+          context.skin.isNeobrutalism ? context.skin.inputRadius : 16,
         ),
-        boxShadow: _focused
-            ? [
-                BoxShadow(
-                  color: c.ac.withValues(alpha: 0.07),
-                  blurRadius: 18,
-                  spreadRadius: -4,
-                ),
-              ]
-            : null,
+        border: Border.all(
+          color: context.skin.isNeobrutalism
+              ? context.skin.border
+              : (_focused ? c.ac.withValues(alpha: 0.55) : c.ln),
+          width: context.skin.isNeobrutalism
+              ? context.skin.thinBorderWidth
+              : (_focused ? 1.2 : 1),
+        ),
+        boxShadow: context.skin.isNeobrutalism
+            ? (_focused
+                  ? context.skin.hardShadow(offset: const Offset(2, 2))
+                  : null)
+            : (_focused
+                  ? [
+                      BoxShadow(
+                        color: c.ac.withValues(alpha: 0.07),
+                        blurRadius: 18,
+                        spreadRadius: -4,
+                      ),
+                    ]
+                  : null),
       ),
       child: Row(
         crossAxisAlignment: multiline
@@ -261,20 +272,28 @@ class PremiumSummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final tint = accent ?? c.ac;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            tint.withValues(alpha: c.dark ? 0.11 : 0.06),
-            c.c1,
-          ],
+        color: s.useGradients ? null : (s.isNeobrutalism ? s.bentoColor(0) : c.c1),
+        gradient: s.useGradients
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  tint.withValues(alpha: c.dark ? 0.11 : 0.06),
+                  c.c1,
+                ],
+              )
+            : null,
+        borderRadius: BorderRadius.circular(s.cardRadius),
+        border: Border.all(
+          color: s.isNeobrutalism ? s.border : tint.withValues(alpha: 0.18),
+          width: s.borderWidth,
         ),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: tint.withValues(alpha: 0.18)),
+        boxShadow: s.isNeobrutalism ? s.cardShadow : null,
       ),
       child: Row(
         children: [
@@ -369,12 +388,16 @@ class PremiumNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: c.c2,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: c.ln),
+        borderRadius: BorderRadius.circular(s.tileRadius),
+        border: Border.all(
+          color: s.isNeobrutalism ? s.border : c.ln,
+          width: s.isNeobrutalism ? s.thinBorderWidth : 1,
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

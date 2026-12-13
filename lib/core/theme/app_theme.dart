@@ -4,17 +4,20 @@ import 'package:flutter/services.dart';
 import '../../data/models/app_settings.dart';
 import 'app_colors.dart';
 import 'app_typography.dart';
+import 'skin/skin_registry.dart';
 
 abstract final class AppTheme {
   static ThemeData build(AppSettings settings) {
     final dark = settings.isDark;
-    final accent = AppColors.normalizeAccent(settings.accent);
-    final spend = dark ? SpendColors.dark(accent) : SpendColors.light(accent);
-    final family = switch (settings.font) {
-      AppFontMode.dmSans => 'DMSans',
-      AppFontMode.serif => 'InstrumentSerif',
-      AppFontMode.mono => 'monospace',
-    };
+    final skin = SkinRegistry.resolve(
+      skinId: settings.skin,
+      dark: dark,
+      accent: settings.accent,
+      font: settings.font,
+    );
+    final spend = SpendColors.fromSkin(skin);
+    final accent = skin.primary;
+    final family = skin.bodyFont;
 
     final base = ThemeData(
       useMaterial3: true,
@@ -37,7 +40,7 @@ abstract final class AppTheme {
         surface: spend.c1,
         onSurface: spend.tx,
       ),
-      extensions: <ThemeExtension<dynamic>>[spend],
+      extensions: <ThemeExtension<dynamic>>[spend, skin],
     );
 
     final textTheme = TextTheme(
@@ -85,11 +88,12 @@ abstract final class AppTheme {
       textTheme: textTheme,
       primaryTextTheme: textTheme,
       iconTheme: IconThemeData(color: spend.tx, size: 22),
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
+        systemOverlayStyle:
+            dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       ),
       textSelectionTheme: TextSelectionThemeData(
         cursorColor: accent,
@@ -100,22 +104,33 @@ abstract final class AppTheme {
         backgroundColor: Colors.transparent,
         modalBackgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
-        modalBarrierColor: Colors.black.withValues(alpha: 0.55),
+        modalBarrierColor: Colors.black.withValues(
+          alpha: skin.isNeobrutalism ? 0.65 : 0.55,
+        ),
         shape: const RoundedRectangleBorder(),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: spend.c1,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(skin.dialogRadius),
+          side: skin.isNeobrutalism
+              ? BorderSide(color: skin.border, width: skin.borderWidth)
+              : BorderSide.none,
+        ),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: spend.tx,
         contentTextStyle: AppTypography.sans(size: 13, color: spend.bg),
         behavior: SnackBarBehavior.floating,
       ),
-      dividerTheme: DividerThemeData(color: spend.ln, thickness: 1, space: 1),
+      dividerTheme: DividerThemeData(
+        color: spend.ln,
+        thickness: skin.isNeobrutalism ? 2 : 1,
+        space: 1,
+      ),
       sliderTheme: SliderThemeData(
-        trackHeight: 4,
+        trackHeight: skin.isNeobrutalism ? 6 : 4,
         activeTrackColor: accent,
         inactiveTrackColor: spend.c2,
         thumbColor: accent,

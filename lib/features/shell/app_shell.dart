@@ -11,6 +11,7 @@ import '../../core/state/providers.dart';
 import '../../core/state/sms_provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/skin/spend_skin.dart';
 import '../../core/widgets/app_icons.dart';
 import '../../core/widgets/atmosphere_background.dart';
 import '../../core/widgets/pressable.dart';
@@ -394,27 +395,28 @@ class _AppShellState extends ConsumerState<AppShell>
                   ),
                 ),
               ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 120,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          c.bg.withValues(alpha: 0),
-                          c.bg.withValues(alpha: 0.92),
-                        ],
-                        stops: const [0, 0.8],
+              if (context.skin.useGradients)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 120,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            c.bg.withValues(alpha: 0),
+                            c.bg.withValues(alpha: 0.92),
+                          ],
+                          stops: const [0, 0.8],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
               Positioned(
                 left: 0,
                 right: 0,
@@ -607,30 +609,18 @@ class _BottomNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final totalItems = left.length + 1 + right.length;
     final compact = totalItems > 5;
     final selectedIndex = allOpen ? null : _selectionIndex(current);
-    return Container(
+    final navRadius = s.isNeobrutalism ? 18.0 : 26.0;
+    final innerBar = Container(
+      height: 72,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(26),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.24),
-            blurRadius: 26,
-            offset: const Offset(0, 12),
-            spreadRadius: -6,
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(26),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-            height: 72,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
+        color: s.useGradients ? null : c.c1,
+        gradient: s.useGradients
+            ? LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
@@ -641,23 +631,27 @@ class _BottomNavBar extends StatelessWidget {
                   )!.withValues(alpha: c.dark ? 0.6 : 0.72),
                   c.c1.withValues(alpha: c.dark ? 0.52 : 0.6),
                 ],
-              ),
-              border: Border.all(color: c.ln),
-              borderRadius: BorderRadius.circular(26),
-            ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final itemWidth = constraints.maxWidth / totalItems;
-                return Stack(
-                  children: [
-                    if (selectedIndex != null)
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 360),
-                        curve: Curves.easeOutCubic,
-                        left: selectedIndex * itemWidth + (compact ? 2 : 3),
-                        top: 7,
-                        width: itemWidth - (compact ? 4 : 6),
-                        height: 58,
+              )
+            : null,
+        border: Border.all(
+          color: s.isNeobrutalism ? s.border : c.ln,
+          width: s.isNeobrutalism ? s.borderWidth : 1,
+        ),
+        borderRadius: BorderRadius.circular(navRadius),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final itemWidth = constraints.maxWidth / totalItems;
+          return Stack(
+            children: [
+              if (selectedIndex != null)
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 360),
+                  curve: Curves.easeOutCubic,
+                  left: selectedIndex * itemWidth + (compact ? 2 : 3),
+                  top: 7,
+                  width: itemWidth - (compact ? 4 : 6),
+                  height: 58,
                         child: Container(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -700,32 +694,46 @@ class _BottomNavBar extends StatelessWidget {
                           ),
                       ],
                     ),
-                    Positioned(
-                      left: 18,
-                      right: 18,
-                      top: 0,
-                      height: 1,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              Colors.transparent,
-                              Colors.white.withValues(
-                                alpha: c.dark ? 0.16 : 0.5,
-                              ),
-                              Colors.transparent,
-                            ],
+                    if (s.useGradients)
+                      Positioned(
+                        left: 18,
+                        right: 18,
+                        top: 0,
+                        height: 1,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Colors.transparent,
+                                Colors.white.withValues(
+                                  alpha: c.dark ? 0.16 : 0.5,
+                                ),
+                                Colors.transparent,
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 );
               },
             ),
-          ),
-        ),
+          );
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(navRadius),
+        boxShadow: s.navShadow,
       ),
+      child: s.useBlur
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(navRadius),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: innerBar,
+              ),
+            )
+          : innerBar,
     );
   }
 
@@ -815,6 +823,7 @@ class _AllAppsNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final orbSize = compact ? 38.0 : 42.0;
     return Expanded(
       child: Pressable(
@@ -830,15 +839,21 @@ class _AllAppsNavItem extends StatelessWidget {
                 height: orbSize,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: c.accentGradient,
-                  boxShadow: [
-                    BoxShadow(
-                      color: c.ac.withValues(alpha: 0.22),
-                      blurRadius: 16,
-                      spreadRadius: -2,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
+                  color: s.useGradients ? null : s.primary,
+                  gradient: s.useGradients ? c.accentGradient : null,
+                  border: s.isNeobrutalism
+                      ? Border.all(color: s.border, width: s.thinBorderWidth)
+                      : null,
+                  boxShadow: s.isNeobrutalism
+                      ? s.hardShadow(offset: s.smallShadowOffset)
+                      : [
+                          BoxShadow(
+                            color: c.ac.withValues(alpha: 0.22),
+                            blurRadius: 16,
+                            spreadRadius: -2,
+                            offset: const Offset(0, 5),
+                          ),
+                        ],
                 ),
                 alignment: Alignment.center,
                 child: SpendIcon(
@@ -1114,68 +1129,89 @@ class _OrbFabState extends State<_OrbFab> {
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Color.lerp(c.c2, Colors.white, c.dark ? 0.07 : 0.4)!,
-                          c.c1,
-                          Color.lerp(c.bg, Colors.black, c.dark ? 0.24 : 0.04)!,
-                        ],
-                        stops: const [0, 0.5, 1],
-                      ),
+                      color: context.skin.useGradients
+                          ? null
+                          : context.skin.primary,
+                      gradient: context.skin.useGradients
+                          ? LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color.lerp(
+                                  c.c2,
+                                  Colors.white,
+                                  c.dark ? 0.07 : 0.4,
+                                )!,
+                                c.c1,
+                                Color.lerp(
+                                  c.bg,
+                                  Colors.black,
+                                  c.dark ? 0.24 : 0.04,
+                                )!,
+                              ],
+                              stops: const [0, 0.5, 1],
+                            )
+                          : null,
                       border: Border.all(
-                        color: Colors.white.withValues(
-                          alpha: c.dark ? 0.1 : 0.4,
-                        ),
-                        width: 1,
+                        color: context.skin.isNeobrutalism
+                            ? context.skin.border
+                            : Colors.white.withValues(
+                                alpha: c.dark ? 0.1 : 0.4,
+                              ),
+                        width: context.skin.isNeobrutalism
+                            ? context.skin.borderWidth
+                            : 1,
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: c.dark ? 0.46 : 0.14,
-                          ),
-                          blurRadius: 18,
-                          spreadRadius: -3,
-                          offset: const Offset(0, 8),
-                        ),
-                        BoxShadow(
-                          color: c.ac.withValues(alpha: 0.025 + 0.012 * t),
-                          blurRadius: 20,
-                          spreadRadius: -4,
-                        ),
-                      ],
+                      boxShadow: context.skin.isNeobrutalism
+                          ? context.skin.buttonShadow
+                          : [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: c.dark ? 0.46 : 0.14,
+                                ),
+                                blurRadius: 18,
+                                spreadRadius: -3,
+                                offset: const Offset(0, 8),
+                              ),
+                              BoxShadow(
+                                color: c.ac.withValues(alpha: 0.025 + 0.012 * t),
+                                blurRadius: 20,
+                                spreadRadius: -4,
+                              ),
+                            ],
                     ),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        IgnorePointer(
-                          child: CustomPaint(
-                            painter: _PuckRimPainter(
-                              accent: c.ac,
-                              accent2: c.ac2,
-                              active: open,
-                              breath: t,
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 12,
-                          left: 16,
-                          child: Transform.rotate(
-                            angle: -0.4,
-                            child: Container(
-                              width: 13,
-                              height: 2.4,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(
-                                  alpha: c.dark ? 0.22 : 0.5,
-                                ),
-                                borderRadius: BorderRadius.circular(99),
+                        if (context.skin.useGradients)
+                          IgnorePointer(
+                            child: CustomPaint(
+                              painter: _PuckRimPainter(
+                                accent: c.ac,
+                                accent2: c.ac2,
+                                active: open,
+                                breath: t,
                               ),
                             ),
                           ),
-                        ),
+                        if (context.skin.useGradients)
+                          Positioned(
+                            top: 12,
+                            left: 16,
+                            child: Transform.rotate(
+                              angle: -0.4,
+                              child: Container(
+                                width: 13,
+                                height: 2.4,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(
+                                    alpha: c.dark ? 0.22 : 0.5,
+                                  ),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                              ),
+                            ),
+                          ),
                         Center(
                           child: AnimatedSwitcher(
                             duration: const Duration(milliseconds: 260),
@@ -1197,16 +1233,24 @@ class _OrbFabState extends State<_OrbFab> {
                                     child: SpendIcon(
                                       'close',
                                       size: 23,
-                                      color: c.tx,
-                                      strokeWidth: 1.6,
+                                      color: context.skin.isNeobrutalism
+                                          ? context.skin.bentoInk
+                                          : c.tx,
+                                      strokeWidth: context.skin.isNeobrutalism
+                                          ? 2.2
+                                          : 1.6,
                                     ),
                                   )
                                 : SpendIcon(
                                     widget.module.icon,
                                     key: ValueKey(widget.module),
                                     size: 23,
-                                    color: c.tx,
-                                    strokeWidth: 1.6,
+                                    color: context.skin.isNeobrutalism
+                                        ? context.skin.bentoInk
+                                        : c.tx,
+                                    strokeWidth: context.skin.isNeobrutalism
+                                        ? 2.2
+                                        : 1.6,
                                   ),
                           ),
                         ),
@@ -1369,15 +1413,25 @@ class _ToastOverlay extends ConsumerWidget {
                   vertical: 10,
                 ),
                 decoration: BoxDecoration(
-                  color: c.tx,
+                  color: context.skin.isNeobrutalism
+                      ? context.skin.primary
+                      : c.tx,
                   borderRadius: BorderRadius.circular(99),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.2),
-                      blurRadius: 20,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
+                  border: context.skin.isNeobrutalism
+                      ? Border.all(
+                          color: context.skin.border,
+                          width: context.skin.borderWidth,
+                        )
+                      : null,
+                  boxShadow: context.skin.isNeobrutalism
+                      ? context.skin.buttonShadow
+                      : [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.2),
+                            blurRadius: 20,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1386,7 +1440,15 @@ class _ToastOverlay extends ConsumerWidget {
                       child: Text(
                         toast.text,
                         maxLines: 2,
-                        style: AppTypography.sans(size: 13, color: c.bg),
+                        style: AppTypography.sans(
+                          size: 13,
+                          color: context.skin.isNeobrutalism
+                              ? context.skin.bentoInk
+                              : c.bg,
+                          weight: context.skin.isNeobrutalism
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                        ),
                       ),
                     ),
                     if (toast.onUndo != null) ...[
@@ -1400,8 +1462,10 @@ class _ToastOverlay extends ConsumerWidget {
                           toast.undoLabel ?? 'Undo',
                           style: AppTypography.sans(
                             size: 13,
-                            color: c.bg,
-                            weight: FontWeight.w600,
+                            color: context.skin.isNeobrutalism
+                                ? context.skin.bentoInk
+                                : c.bg,
+                            weight: FontWeight.w700,
                             decoration: TextDecoration.underline,
                           ),
                         ),

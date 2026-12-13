@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/skin/spend_skin.dart';
 import 'pressable.dart';
 
 class AppPill extends StatelessWidget {
@@ -41,8 +42,9 @@ class AppPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final activeColor = color ?? c.ac;
-    final activeGradient = active && background == null
+    final activeGradient = s.useGradients && active && background == null
         ? LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
@@ -55,10 +57,16 @@ class AppPill extends StatelessWidget {
     final bg =
         background ??
         (active
-            ? null
-            : (color != null ? color!.withValues(alpha: 0.12) : c.c1));
-    final fg = textColor ?? (active ? c.aci : (color ?? c.mu));
-    final border = borderColor ?? (active ? activeColor : (color ?? c.ln));
+            ? (s.useGradients ? null : activeColor)
+            : (color != null
+                  ? color!.withValues(alpha: s.isNeobrutalism ? 0.2 : 0.12)
+                  : c.c1));
+    final fg =
+        textColor ??
+        (active ? c.aci : (s.isNeobrutalism ? c.tx : (color ?? c.mu)));
+    final border = s.isNeobrutalism
+        ? (borderColor ?? s.border)
+        : (borderColor ?? (active ? activeColor : (color ?? c.ln)));
 
     final content = AnimatedContainer(
       duration: const Duration(milliseconds: 180),
@@ -67,16 +75,21 @@ class AppPill extends StatelessWidget {
         color: bg,
         gradient: activeGradient,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: border, width: 1),
-        boxShadow: active
-            ? [
-                BoxShadow(
-                  color: activeColor.withValues(alpha: 0.14),
-                  blurRadius: 14,
-                  spreadRadius: -2,
-                ),
-              ]
-            : null,
+        border: Border.all(
+          color: border,
+          width: s.isNeobrutalism ? s.thinBorderWidth : 1,
+        ),
+        boxShadow: s.isNeobrutalism
+            ? (active ? s.hardShadow(offset: s.smallShadowOffset) : null)
+            : (active
+                  ? [
+                      BoxShadow(
+                        color: activeColor.withValues(alpha: 0.14),
+                        blurRadius: 14,
+                        spreadRadius: -2,
+                      ),
+                    ]
+                  : null),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -89,7 +102,10 @@ class AppPill extends StatelessWidget {
               size: fontSize,
               color: fg,
               weight:
-                  fontWeight ?? (active ? FontWeight.w600 : FontWeight.w400),
+                  fontWeight ??
+                  (s.isNeobrutalism
+                      ? FontWeight.w700
+                      : (active ? FontWeight.w600 : FontWeight.w400)),
               height: 1.2,
             ),
           ),

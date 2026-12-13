@@ -6,6 +6,7 @@ import '../../../core/state/providers.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_typography.dart';
+import '../../theme/skin/spend_skin.dart';
 
 class DonutSegment {
   const DonutSegment({required this.value, required this.color, this.label});
@@ -281,6 +282,7 @@ class _SimpleBarChartState extends State<SimpleBarChart> {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final hasSelection =
         _selectedIndex != null && _selectedIndex! < widget.values.length;
     final selectedLabel = hasSelection && _selectedIndex! < widget.labels.length
@@ -310,7 +312,12 @@ class _SimpleBarChartState extends State<SimpleBarChart> {
                     decoration: BoxDecoration(
                       color: c.c2,
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: c.ac.withValues(alpha: 0.45)),
+                      border: Border.all(
+                        color: s.isNeobrutalism
+                            ? s.border
+                            : c.ac.withValues(alpha: 0.45),
+                        width: s.isNeobrutalism ? 2 : 1,
+                      ),
                     ),
                     child: Text(
                       selectedLabel != null
@@ -348,6 +355,10 @@ class _SimpleBarChartState extends State<SimpleBarChart> {
                     budgetValue: widget.budgetValue,
                     budgetColor: widget.budgetColor ?? c.co,
                     barWidth: widget.barWidth,
+                    useGradients: s.useGradients,
+                    outlineColor: s.border,
+                    outlineWidth: s.chartBarOutlineWidth,
+                    barRadius: s.chartBarRadius,
                   ),
                 ),
               ),
@@ -374,6 +385,10 @@ class SimpleBarPainter extends CustomPainter {
     this.highlightIndex,
     this.highlightColor,
     this.budgetValue,
+    this.useGradients = true,
+    this.outlineColor = Colors.black,
+    this.outlineWidth = 0,
+    this.barRadius = 6,
   });
 
   final List<double> values;
@@ -389,6 +404,10 @@ class SimpleBarPainter extends CustomPainter {
   final Color? highlightColor;
   final double? budgetValue;
   final double barWidth;
+  final bool useGradients;
+  final Color outlineColor;
+  final double outlineWidth;
+  final double barRadius;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -411,8 +430,9 @@ class SimpleBarPainter extends CustomPainter {
           ? colors![i]
           : (isHighlight ? (highlightColor ?? coral) : accent);
       final rect = Rect.fromLTWH(x, y, barWidth, barHeight);
+      final rrect = RRect.fromRectAndRadius(rect, Radius.circular(barRadius));
       final paint = Paint()..style = PaintingStyle.fill;
-      if (!hasCustomColor && !isHighlight) {
+      if (useGradients && !hasCustomColor && !isHighlight) {
         paint.shader = LinearGradient(
           begin: Alignment.bottomCenter,
           end: Alignment.topCenter,
@@ -422,12 +442,20 @@ class SimpleBarPainter extends CustomPainter {
           ],
         ).createShader(rect);
       } else {
-        paint.color = color.withValues(alpha: isHighlight ? 1 : 0.58);
+        paint.color = useGradients
+            ? color.withValues(alpha: isHighlight ? 1 : 0.58)
+            : color;
       }
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
-        paint,
-      );
+      canvas.drawRRect(rrect, paint);
+      if (outlineWidth > 0 && barHeight > 2) {
+        canvas.drawRRect(
+          rrect,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = outlineWidth
+            ..color = outlineColor,
+        );
+      }
       if (labels.length > i) {
         final text = TextPainter(
           text: TextSpan(
@@ -501,6 +529,7 @@ class GroupedBarChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final inColor = incomeColor ?? c.ac;
     final inColor2 = incomeColor2 ?? c.ac2;
     final exColor = expenseColor ?? c.co;
@@ -521,6 +550,10 @@ class GroupedBarChart extends StatelessWidget {
           labelColor: c.mu,
           budgetValue: budgetValue,
           budgetColor: exColor,
+          useGradients: s.useGradients,
+          outlineColor: s.border,
+          outlineWidth: s.chartBarOutlineWidth,
+          barRadius: s.chartBarRadius,
         ),
       ),
     );
@@ -539,6 +572,10 @@ class _GroupedBarPainter extends CustomPainter {
     required this.labelColor,
     required this.budgetValue,
     required this.budgetColor,
+    required this.useGradients,
+    required this.outlineColor,
+    required this.outlineWidth,
+    required this.barRadius,
   });
 
   final List<double> income;
@@ -551,6 +588,10 @@ class _GroupedBarPainter extends CustomPainter {
   final Color labelColor;
   final double? budgetValue;
   final Color budgetColor;
+  final bool useGradients;
+  final Color outlineColor;
+  final double outlineWidth;
+  final double barRadius;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -580,24 +621,44 @@ class _GroupedBarPainter extends CustomPainter {
         barWidth,
         expenseHeight,
       );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(incomeRect, const Radius.circular(4)),
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.bottomCenter,
-            end: Alignment.topCenter,
-            colors: [accent, accent2],
-          ).createShader(incomeRect),
+      final inRRect = RRect.fromRectAndRadius(
+        incomeRect,
+        Radius.circular(barRadius),
+      );
+      final exRRect = RRect.fromRectAndRadius(
+        expenseRect,
+        Radius.circular(barRadius),
       );
       canvas.drawRRect(
-        RRect.fromRectAndRadius(expenseRect, const Radius.circular(4)),
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.bottomCenter,
-            end: Alignment.topCenter,
-            colors: [coral, coral2],
-          ).createShader(expenseRect),
+        inRRect,
+        useGradients
+            ? (Paint()
+                ..shader = LinearGradient(
+                  begin: Alignment.bottomCenter,
+                  end: Alignment.topCenter,
+                  colors: [accent, accent2],
+                ).createShader(incomeRect))
+            : (Paint()..color = accent),
       );
+      canvas.drawRRect(
+        exRRect,
+        useGradients
+            ? (Paint()
+                ..shader = LinearGradient(
+                  begin: Alignment.bottomCenter,
+                  end: Alignment.topCenter,
+                  colors: [coral, coral2],
+                ).createShader(expenseRect))
+            : (Paint()..color = coral),
+      );
+      if (outlineWidth > 0) {
+        final stroke = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = outlineWidth
+          ..color = outlineColor;
+        if (incomeHeight > 2) canvas.drawRRect(inRRect, stroke);
+        if (expenseHeight > 2) canvas.drawRRect(exRRect, stroke);
+      }
       if (labels.length > i) {
         final text = TextPainter(
           text: TextSpan(

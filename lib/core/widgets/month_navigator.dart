@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/skin/spend_skin.dart';
 import '../utils/date_helpers.dart';
 import 'app_icons.dart';
 import 'pressable.dart';
@@ -64,6 +65,7 @@ class _NavButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return Pressable(
       onTap: onTap,
       scale: 0.92,
@@ -73,7 +75,13 @@ class _NavButton extends StatelessWidget {
         decoration: BoxDecoration(
           color: c.c1,
           shape: BoxShape.circle,
-          border: Border.all(color: c.ln),
+          border: Border.all(
+            color: s.isNeobrutalism ? s.border : c.ln,
+            width: s.isNeobrutalism ? s.thinBorderWidth : 1,
+          ),
+          boxShadow: s.isNeobrutalism
+              ? s.hardShadow(offset: s.smallShadowOffset)
+              : null,
         ),
         alignment: Alignment.center,
         child: SpendIcon(icon, size: 16, color: color, strokeWidth: 1.8),

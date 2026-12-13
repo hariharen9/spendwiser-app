@@ -2,24 +2,29 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../data/models/app_settings.dart';
+import 'skin/app_skin.dart';
 
-/// Instrument Serif for display / hero numbers, DM Sans for everything else.
+/// Instrument Serif + DM Sans for Classic; Bricolage Grotesque for Neobrutalism.
 ///
-/// Both families are bundled under `assets/fonts` so the app renders exactly
-/// like the prototype even when the device is offline. Google Fonts is
-/// configured to resolve the bundled assets instead of fetching over HTTP.
+/// All families are bundled under `assets/fonts` so the app renders offline.
 abstract final class AppTypography {
   static AppFontMode fontMode = AppFontMode.dmSans;
+  static AppSkinId skinId = AppSkinId.classic;
+
+  static bool get _useBricolage =>
+      skinId == AppSkinId.neobrutalism && fontMode == AppFontMode.dmSans;
 
   static String get activeSansFamily => switch (fontMode) {
-    AppFontMode.dmSans => 'DMSans',
+    AppFontMode.dmSans => _useBricolage ? 'BricolageGrotesque' : 'DMSans',
     AppFontMode.serif => 'InstrumentSerif',
     AppFontMode.mono => 'monospace',
   };
 
   static String get activeSerifFamily => switch (fontMode) {
     AppFontMode.mono => 'monospace',
-    _ => 'InstrumentSerif',
+    AppFontMode.serif => 'InstrumentSerif',
+    AppFontMode.dmSans =>
+      skinId == AppSkinId.neobrutalism ? 'BricolageGrotesque' : 'InstrumentSerif',
   };
 
   static TextStyle serif({
@@ -43,6 +48,18 @@ abstract final class AppTypography {
         decoration: decoration,
       );
     }
+    if (_useBricolage) {
+      return TextStyle(
+        fontFamily: 'BricolageGrotesque',
+        fontSize: size,
+        color: color,
+        fontWeight: weight == FontWeight.w400 ? FontWeight.w800 : weight,
+        height: height,
+        letterSpacing: letterSpacing ?? -0.4,
+        fontStyle: style,
+        decoration: decoration,
+      );
+    }
     return GoogleFonts.instrumentSerif(
       fontSize: size,
       color: color,
@@ -62,6 +79,7 @@ abstract final class AppTypography {
   }) => serif(
     size: size,
     color: color,
+    weight: _useBricolage ? FontWeight.w800 : FontWeight.w400,
     height: height,
     letterSpacing: letterSpacing,
   );
@@ -101,6 +119,25 @@ abstract final class AppTypography {
         shadows: shadows,
       );
     }
+    if (_useBricolage) {
+      final adjustedWeight = switch (weight) {
+        FontWeight.w400 => FontWeight.w500,
+        FontWeight.w500 => FontWeight.w600,
+        FontWeight.w600 => FontWeight.w700,
+        _ => weight,
+      };
+      return TextStyle(
+        fontFamily: 'BricolageGrotesque',
+        fontSize: size,
+        color: color,
+        fontWeight: adjustedWeight,
+        height: height,
+        letterSpacing: letterSpacing,
+        decoration: decoration,
+        fontStyle: style,
+        shadows: shadows,
+      );
+    }
     return GoogleFonts.dmSans(
       fontSize: size,
       color: color,
@@ -126,8 +163,8 @@ abstract final class AppTypography {
   static TextStyle caption(Color color) => sans(
     size: 11,
     color: color,
-    letterSpacing: 1.32,
-    weight: FontWeight.w400,
+    letterSpacing: _useBricolage ? 1.1 : 1.32,
+    weight: _useBricolage ? FontWeight.w700 : FontWeight.w400,
     height: 1.2,
   );
 }

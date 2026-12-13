@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/skin/app_skin.dart';
 import '../../data/firebase/firestore_finance_store.dart';
 import '../../data/firebase/firestore_refs.dart';
 import '../../data/firebase/user_profile_repository.dart';
@@ -507,6 +508,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
   }
 
   void patch({
+    AppSkinId? skin,
     AppThemeMode? theme,
     Color? accent,
     AppFontMode? font,
@@ -537,6 +539,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
   }) {
     update(
       state.copyWith(
+        skin: skin,
         theme: theme,
         accent: accent,
         font: font,

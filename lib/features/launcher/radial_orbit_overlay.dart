@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/state/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/skin/spend_skin.dart';
 import '../../core/widgets/app_icons.dart';
 import '../shell/app_module.dart';
 
@@ -150,6 +151,7 @@ class RadialOrbitOverlayState extends State<RadialOrbitOverlay>
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final size = MediaQuery.sizeOf(context);
     final center = _fabCenter(size);
 
@@ -157,23 +159,12 @@ class RadialOrbitOverlayState extends State<RadialOrbitOverlay>
       animation: _anim,
       builder: (context, _) {
         final t = Curves.easeOutCubic.transform(_anim.value);
-
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            if (_sticky) widget.onClose();
-          },
-          onPanUpdate: (d) => updatePointer(d.globalPosition),
-          onPanEnd: (d) => handlePointerUp(
-            d.velocity.pixelsPerSecond == Offset.zero ? center : Offset.zero,
-          ),
-          child: ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 18 * t, sigmaY: 18 * t),
-              child: ColoredBox(
-                color: c.bg.withValues(alpha: 0.68 * t),
-                child: Stack(
-                  children: [
+        final orbitBody = ColoredBox(
+          color: s.useBlur
+              ? c.bg.withValues(alpha: 0.68 * t)
+              : s.canvas.withValues(alpha: 0.94 * t),
+          child: Stack(
+            children: [
                     // Concentric dashed orbit rings
                     CustomPaint(
                       size: size,
@@ -285,9 +276,25 @@ class RadialOrbitOverlayState extends State<RadialOrbitOverlay>
                       ),
                   ],
                 ),
-              ),
-            ),
+              );
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (_sticky) widget.onClose();
+          },
+          onPanUpdate: (d) => updatePointer(d.globalPosition),
+          onPanEnd: (d) => handlePointerUp(
+            d.velocity.pixelsPerSecond == Offset.zero ? center : Offset.zero,
           ),
+          child: s.useBlur
+              ? ClipRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 18 * t, sigmaY: 18 * t),
+                    child: orbitBody,
+                  ),
+                )
+              : orbitBody,
         );
       },
     );
@@ -301,6 +308,7 @@ class RadialOrbitOverlayState extends State<RadialOrbitOverlay>
     required double t,
     required dynamic c,
   }) {
+    final s = context.skin;
     final isHot = _hovered == module;
     final isCurrent = widget.current == module;
     // Animate outwards from center on entrance
@@ -317,47 +325,62 @@ class RadialOrbitOverlayState extends State<RadialOrbitOverlay>
         width: 46,
         height: 46,
         decoration: BoxDecoration(
-          gradient: isHot
-              ? LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    module.tint,
-                    Color.lerp(module.tint, Colors.black, 0.35)!,
-                  ],
-                )
-              : LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [c.c1, Color.lerp(c.c1, c.c2, 0.55)!],
-                ),
-          borderRadius: BorderRadius.circular(17),
+          color: s.useGradients
+              ? null
+              : (isHot
+                    ? s.primary
+                    : (isCurrent ? s.bentoColor(index) : c.c1)),
+          gradient: s.useGradients
+              ? (isHot
+                    ? LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          module.tint,
+                          Color.lerp(module.tint, Colors.black, 0.35)!,
+                        ],
+                      )
+                    : LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [c.c1, Color.lerp(c.c1, c.c2, 0.55)!],
+                      ))
+              : null,
+          borderRadius: BorderRadius.circular(s.isNeobrutalism ? 14 : 17),
           border: Border.all(
-            color: isHot
-                ? Colors.white.withValues(alpha: 0.28)
-                : (isCurrent ? c.ac : c.ln),
-            width: isHot ? 1.2 : (isCurrent ? 1.5 : 1),
+            color: s.isNeobrutalism
+                ? s.border
+                : (isHot
+                      ? Colors.white.withValues(alpha: 0.28)
+                      : (isCurrent ? c.ac : c.ln)),
+            width: s.isNeobrutalism
+                ? s.thinBorderWidth
+                : (isHot ? 1.2 : (isCurrent ? 1.5 : 1)),
           ),
-          boxShadow: [
-            if (isHot)
-              BoxShadow(
-                color: module.tint.withValues(alpha: 0.5),
-                blurRadius: 32,
-                spreadRadius: 3,
-                offset: const Offset(0, 4),
-              ),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 16,
-              offset: const Offset(0, 8),
-            ),
-          ],
+          boxShadow: s.isNeobrutalism
+              ? s.hardShadow(offset: const Offset(3, 3))
+              : [
+                  if (isHot)
+                    BoxShadow(
+                      color: module.tint.withValues(alpha: 0.5),
+                      blurRadius: 32,
+                      spreadRadius: 3,
+                      offset: const Offset(0, 4),
+                    ),
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    blurRadius: 16,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
         ),
         alignment: Alignment.center,
         child: SpendIcon(
           module.icon,
           size: 22,
-          color: isHot ? const Color(0xFF09090B) : (isCurrent ? c.ac : c.tx),
+          color: s.isNeobrutalism
+              ? (isHot || isCurrent ? s.bentoInk : c.tx)
+              : (isHot ? const Color(0xFF09090B) : (isCurrent ? c.ac : c.tx)),
         ),
       ),
     );

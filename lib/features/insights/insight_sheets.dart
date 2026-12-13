@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/state/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/skin/spend_skin.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/date_helpers.dart';
 import '../../core/widgets/app_bottom_sheet.dart';
@@ -258,15 +259,17 @@ Future<void> showYearInReview(BuildContext context, FinanceSnapshot snapshot) {
       );
       return FadeTransition(
         opacity: curved,
-        child: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(
-              sigmaX: 18 * curved.value,
-              sigmaY: 18 * curved.value,
-            ),
-            child: child,
-          ),
-        ),
+        child: context.skin.useBlur
+            ? ClipRect(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(
+                    sigmaX: 18 * curved.value,
+                    sigmaY: 18 * curved.value,
+                  ),
+                  child: child,
+                ),
+              )
+            : child,
       );
     },
   );

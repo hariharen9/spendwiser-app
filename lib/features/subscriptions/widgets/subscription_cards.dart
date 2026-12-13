@@ -1,4 +1,4 @@
-﻿part of '../subscriptions_screen.dart';
+part of '../subscriptions_screen.dart';
 
 // ---------------------------------------------------------------------------
 // Main UI Building Blocks
@@ -26,25 +26,34 @@ class _SubscriptionHeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            c.ac.withValues(alpha: 0.95),
-            Color.lerp(c.ac, Colors.black, 0.65)!,
-          ],
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: c.ac.withValues(alpha: 0.22),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        color: s.useGradients ? null : s.bentoColor(1),
+        borderRadius: BorderRadius.circular(s.isNeobrutalism ? s.heroRadius : 24),
+        border: s.isNeobrutalism
+            ? Border.all(color: s.border, width: s.borderWidth)
+            : null,
+        gradient: s.useGradients
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  c.ac.withValues(alpha: 0.95),
+                  Color.lerp(c.ac, Colors.black, 0.65)!,
+                ],
+              )
+            : null,
+        boxShadow: s.isNeobrutalism
+            ? s.cardShadow
+            : [
+                BoxShadow(
+                  color: c.ac.withValues(alpha: 0.22),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

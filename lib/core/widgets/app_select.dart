@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/skin/spend_skin.dart';
 import 'app_icons.dart';
 import 'pressable.dart';
 
@@ -188,19 +189,30 @@ class _AppSelectState<T> extends State<AppSelect<T>>
                 padding: const EdgeInsets.symmetric(horizontal: 13),
                 decoration: BoxDecoration(
                   color: c.c2,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(context.skin.inputRadius),
                   border: Border.all(
-                    color: _isOpen ? c.ac.withValues(alpha: 0.55) : c.ln,
+                    color: context.skin.isNeobrutalism
+                        ? context.skin.border
+                        : (_isOpen ? c.ac.withValues(alpha: 0.55) : c.ln),
+                    width: context.skin.isNeobrutalism
+                        ? context.skin.thinBorderWidth
+                        : 1,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: c.ac.withValues(
-                        alpha: _isOpen ? (c.dark ? 0.12 : 0.07) : 0,
-                      ),
-                      blurRadius: _isOpen ? 18 : 0,
-                      spreadRadius: -4,
-                    ),
-                  ],
+                  boxShadow: context.skin.isNeobrutalism
+                      ? (_isOpen
+                            ? context.skin.hardShadow(
+                                offset: const Offset(2, 2),
+                              )
+                            : null)
+                      : [
+                          BoxShadow(
+                            color: c.ac.withValues(
+                              alpha: _isOpen ? (c.dark ? 0.12 : 0.07) : 0,
+                            ),
+                            blurRadius: _isOpen ? 18 : 0,
+                            spreadRadius: -4,
+                          ),
+                        ],
                 ),
                 child: Row(
                   children: [
@@ -300,27 +312,41 @@ class _AppSelectState<T> extends State<AppSelect<T>>
             child: Container(
               constraints: BoxConstraints(maxHeight: _maxMenuHeight),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: c.dark
-                      ? const [Color(0xFF23232B), Color(0xFF17171D)]
-                      : const [Color(0xFFFFFFFF), Color(0xFFF7F4EC)],
+                color: context.skin.useGradients ? null : c.c1,
+                gradient: context.skin.useGradients
+                    ? LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: c.dark
+                            ? const [Color(0xFF23232B), Color(0xFF17171D)]
+                            : const [Color(0xFFFFFFFF), Color(0xFFF7F4EC)],
+                      )
+                    : null,
+                borderRadius: BorderRadius.circular(
+                  context.skin.isNeobrutalism ? context.skin.cardRadius : 18,
                 ),
-                borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: c.dark
-                      ? Colors.white.withValues(alpha: 0.1)
-                      : Colors.black.withValues(alpha: 0.08),
+                  color: context.skin.isNeobrutalism
+                      ? context.skin.border
+                      : (c.dark
+                            ? Colors.white.withValues(alpha: 0.1)
+                            : Colors.black.withValues(alpha: 0.08)),
+                  width: context.skin.isNeobrutalism
+                      ? context.skin.borderWidth
+                      : 1,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: c.dark ? 0.38 : 0.14),
-                    blurRadius: 30,
-                    spreadRadius: -6,
-                    offset: const Offset(0, 16),
-                  ),
-                ],
+                boxShadow: context.skin.isNeobrutalism
+                    ? context.skin.cardShadow
+                    : [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: c.dark ? 0.38 : 0.14,
+                          ),
+                          blurRadius: 30,
+                          spreadRadius: -6,
+                          offset: const Offset(0, 16),
+                        ),
+                      ],
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(17),

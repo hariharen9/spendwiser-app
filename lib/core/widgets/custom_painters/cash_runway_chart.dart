@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../theme/app_colors.dart';
+import '../../theme/skin/spend_skin.dart';
 
 /// Glowing balance curve used by the Home cash-runway hero.
 class CashRunwayChart extends StatelessWidget {
@@ -26,6 +27,7 @@ class CashRunwayChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return SizedBox(
       width: double.infinity,
       height: height,
@@ -38,6 +40,8 @@ class CashRunwayChart extends StatelessWidget {
           paydayIndex: paydayIndex,
           gridColor: c.ln,
           mutedColor: c.mu,
+          useBlur: s.useBlur,
+          useGradients: s.useGradients,
         ),
       ),
     );
@@ -53,6 +57,8 @@ class _CashRunwayPainter extends CustomPainter {
     required this.paydayIndex,
     required this.gridColor,
     required this.mutedColor,
+    this.useBlur = true,
+    this.useGradients = true,
   });
 
   final List<double> values;
@@ -62,6 +68,8 @@ class _CashRunwayPainter extends CustomPainter {
   final int? paydayIndex;
   final Color gridColor;
   final Color mutedColor;
+  final bool useBlur;
+  final bool useGradients;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -115,33 +123,37 @@ class _CashRunwayPainter extends CustomPainter {
 
     canvas.drawPath(
       area,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            color.withValues(alpha: 0.30),
-            color.withValues(alpha: 0.02),
-          ],
-        ).createShader(rect),
+      useGradients
+          ? (Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  color.withValues(alpha: 0.30),
+                  color.withValues(alpha: 0.02),
+                ],
+              ).createShader(rect))
+          : (Paint()..color = color.withValues(alpha: 0.25)),
     );
 
-    // Soft glow under the line.
+    if (useBlur) {
+      // Soft glow under the line.
+      canvas.drawPath(
+        line,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 7
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8)
+          ..color = color.withValues(alpha: 0.28),
+      );
+    }
     canvas.drawPath(
       line,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 7
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8)
-        ..color = color.withValues(alpha: 0.28),
-    );
-    canvas.drawPath(
-      line,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.4
+        ..strokeWidth = useBlur ? 2.4 : 3.0
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..color = color,

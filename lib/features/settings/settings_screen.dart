@@ -13,6 +13,8 @@ import '../../core/state/providers.dart';
 import '../../core/state/sms_provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/skin/app_skin.dart';
+import '../../core/theme/skin/spend_skin.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/widgets/app_bottom_sheet.dart';
 import '../../core/widgets/app_button.dart';
@@ -209,6 +211,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SettingsCard(
           children: [
             SettingBlock(
+              title: 'Skin',
+              child: Row(
+                children: [
+                  for (var i = 0; i < AppSkinId.values.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 10),
+                    Expanded(
+                      child: _SkinOptionTile(
+                        skin: AppSkinId.values[i],
+                        selected: settings.skin == AppSkinId.values[i],
+                        onTap: () {
+                          Haptics.medium();
+                          ref
+                              .read(settingsProvider.notifier)
+                              .patch(skin: AppSkinId.values[i]);
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SettingsDivider(),
+            SettingBlock(
               title: 'Theme',
               child: SegmentedControl<AppThemeMode>(
                 margin: EdgeInsets.zero,
@@ -247,10 +272,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               title: 'Typeface',
               child: SegmentedControl<AppFontMode>(
                 margin: EdgeInsets.zero,
-                options: const [
-                  SegmentedOption(AppFontMode.dmSans, 'DM Sans'),
-                  SegmentedOption(AppFontMode.serif, 'Serif'),
-                  SegmentedOption(AppFontMode.mono, 'Mono'),
+                options: [
+                  SegmentedOption(
+                    AppFontMode.dmSans,
+                    settings.skin == AppSkinId.neobrutalism
+                        ? 'Bricolage'
+                        : 'DM Sans',
+                  ),
+                  const SegmentedOption(AppFontMode.serif, 'Serif'),
+                  const SegmentedOption(AppFontMode.mono, 'Mono'),
                 ],
                 selected: settings.font,
                 onChanged: (value) =>
@@ -1711,6 +1741,7 @@ class SettingsSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return Padding(
       padding: const EdgeInsets.only(top: 26, bottom: 10),
       child: Row(
@@ -1719,11 +1750,18 @@ class SettingsSectionHeader extends StatelessWidget {
             width: 30,
             height: 30,
             decoration: BoxDecoration(
-              color: c.ac.withValues(alpha: 0.12),
+              color: s.isNeobrutalism ? c.ac : c.ac.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(10),
+              border: s.isNeobrutalism
+                  ? Border.all(color: s.border, width: s.thinBorderWidth)
+                  : null,
             ),
             alignment: Alignment.center,
-            child: SpendIcon(icon, size: 16, color: c.ac),
+            child: SpendIcon(
+              icon,
+              size: 16,
+              color: s.isNeobrutalism ? c.aci : c.ac,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1790,11 +1828,19 @@ class SettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final color = danger ? c.co : c.ac;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
-        border: last ? null : Border(bottom: BorderSide(color: c.ln)),
+        border: last
+            ? null
+            : Border(
+                bottom: BorderSide(
+                  color: c.ln,
+                  width: s.isNeobrutalism ? 2 : 1,
+                ),
+              ),
       ),
       child: Row(
         children: [
@@ -1881,7 +1927,106 @@ class SettingsDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(height: 1, color: context.spend.ln);
+    final s = context.skin;
+    return Container(
+      height: s.isNeobrutalism ? 2 : 1,
+      color: context.spend.ln,
+    );
+  }
+}
+
+class _SkinOptionTile extends StatelessWidget {
+  const _SkinOptionTile({
+    required this.skin,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppSkinId skin;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.spend;
+    final s = context.skin;
+    final bg = selected
+        ? (s.isNeobrutalism ? s.primary : c.ac.withValues(alpha: 0.14))
+        : c.c2;
+    final titleColor = selected && s.isNeobrutalism ? s.bentoInk : c.tx;
+    final subColor = selected && s.isNeobrutalism
+        ? s.bentoInk.withValues(alpha: 0.78)
+        : c.mu;
+
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(s.tileRadius),
+          border: Border.all(
+            color: s.isNeobrutalism
+                ? s.border
+                : (selected ? c.ac : c.ln),
+            width: s.isNeobrutalism ? s.thinBorderWidth : (selected ? 1.5 : 1),
+          ),
+          boxShadow: s.isNeobrutalism && selected
+              ? s.hardShadow(offset: const Offset(3, 3))
+              : null,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                for (var i = 0; i < skin.previewColors.length; i++)
+                  Container(
+                    width: 12,
+                    height: 12,
+                    margin: EdgeInsets.only(right: i < 3 ? 4 : 0),
+                    decoration: BoxDecoration(
+                      color: skin.previewColors[i],
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: s.isNeobrutalism ? s.border : c.ln,
+                        width: s.isNeobrutalism ? 1.5 : 0.75,
+                      ),
+                    ),
+                  ),
+                const Spacer(),
+                if (selected)
+                  SpendIcon(
+                    'check',
+                    size: 14,
+                    color: s.isNeobrutalism ? s.bentoInk : c.ac,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              skin.label,
+              style: AppTypography.sans(
+                size: 13,
+                color: titleColor,
+                weight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              skin.subtitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.sans(
+                size: 10,
+                color: subColor,
+                height: 1.25,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1899,31 +2044,39 @@ class AccentDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 34,
         height: 34,
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [color, AppColors.accentSecondary(color)],
-          ),
+          color: s.useGradients ? null : color,
+          gradient: s.useGradients
+              ? LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [color, AppColors.accentSecondary(color)],
+                )
+              : null,
           shape: BoxShape.circle,
           border: Border.all(
-            color: selected ? c.tx : c.ln,
-            width: selected ? 2 : 1,
+            color: s.isNeobrutalism ? s.border : (selected ? c.tx : c.ln),
+            width: s.isNeobrutalism
+                ? (selected ? 3 : 2)
+                : (selected ? 2 : 1),
           ),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: color.withValues(alpha: 0.45),
-                    blurRadius: 8,
-                    spreadRadius: 1,
-                  ),
-                ]
-              : null,
+          boxShadow: s.isNeobrutalism
+              ? (selected ? s.hardShadow(offset: const Offset(2, 2)) : null)
+              : (selected
+                    ? [
+                        BoxShadow(
+                          color: color.withValues(alpha: 0.45),
+                          blurRadius: 8,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null),
         ),
       ),
     );

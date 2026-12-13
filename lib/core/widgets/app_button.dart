@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/skin/spend_skin.dart';
 import 'pressable.dart';
 
 class AppButton extends StatelessWidget {
@@ -37,12 +38,16 @@ class AppButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     final isCentered = centered ?? primary;
     final fg = primary ? c.aci : (color ?? c.tx);
     final primaryColor = color ?? c.ac;
     final primarySecondary = color == null
         ? c.ac2
         : AppColors.accentSecondary(color!);
+    final effectiveRadius = s.isNeobrutalism && radius == 18
+        ? s.buttonRadius
+        : radius;
 
     final content = Container(
       width: double.infinity,
@@ -50,37 +55,45 @@ class AppButton extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: primary
-            ? null
-            : (color != null ? color!.withValues(alpha: 0.08) : c.c1),
-        gradient: primary
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [primaryColor, primarySecondary],
-              )
-            : (color != null
-                  ? null
-                  : (c.dark
-                        ? LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [c.glassTop, c.glassBottom],
-                          )
-                        : null)),
-        borderRadius: BorderRadius.circular(radius),
-        border: primary
-            ? null
-            : Border.all(color: color?.withValues(alpha: 0.25) ?? c.ln),
-        boxShadow: primary
-            ? [
-                BoxShadow(
-                  color: primaryColor.withValues(alpha: 0.32),
-                  blurRadius: 30,
-                  spreadRadius: -12,
-                  offset: const Offset(0, 12),
-                ),
-              ]
+            ? (s.useGradients ? null : primaryColor)
+            : (s.isNeobrutalism
+                  ? (color != null ? color!.withValues(alpha: 0.16) : c.c1)
+                  : (color != null ? color!.withValues(alpha: 0.08) : c.c1)),
+        gradient: s.useGradients
+            ? (primary
+                  ? LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [primaryColor, primarySecondary],
+                    )
+                  : (color != null
+                        ? null
+                        : (c.dark
+                              ? LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [c.glassTop, c.glassBottom],
+                                )
+                              : null)))
             : null,
+        borderRadius: BorderRadius.circular(effectiveRadius),
+        border: s.isNeobrutalism
+            ? Border.all(color: s.border, width: s.borderWidth)
+            : (primary
+                  ? null
+                  : Border.all(color: color?.withValues(alpha: 0.25) ?? c.ln)),
+        boxShadow: s.isNeobrutalism
+            ? s.buttonShadow
+            : (primary
+                  ? [
+                      BoxShadow(
+                        color: primaryColor.withValues(alpha: 0.32),
+                        blurRadius: 30,
+                        spreadRadius: -12,
+                        offset: const Offset(0, 12),
+                      ),
+                    ]
+                  : null),
       ),
       child: Row(
         mainAxisAlignment: isCentered
@@ -96,7 +109,9 @@ class AppButton extends StatelessWidget {
               style: AppTypography.sans(
                 size: fontSize,
                 color: fg,
-                weight: primary ? FontWeight.w600 : FontWeight.w400,
+                weight: s.isNeobrutalism
+                    ? FontWeight.w700
+                    : (primary ? FontWeight.w600 : FontWeight.w400),
                 height: 1.25,
               ),
             ),

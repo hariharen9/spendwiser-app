@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
+import '../theme/skin/spend_skin.dart';
 import 'pressable.dart';
 
 class SegmentedOption<T> {
@@ -29,13 +30,18 @@ class SegmentedControl<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final s = context.skin;
     return Container(
       margin: margin,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: c.c1,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: c.ln),
+        borderRadius: BorderRadius.circular(s.isNeobrutalism ? 16 : 14),
+        border: Border.all(
+          color: s.isNeobrutalism ? s.border : c.ln,
+          width: s.isNeobrutalism ? s.borderWidth : 1,
+        ),
+        boxShadow: s.isNeobrutalism ? s.hardShadow(offset: const Offset(3, 3)) : null,
       ),
       child: Row(
         children: [
@@ -53,8 +59,15 @@ class SegmentedControl<T> extends StatelessWidget {
                   height: height,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: option.value == selected ? c.tx : Colors.transparent,
-                    borderRadius: BorderRadius.circular(11),
+                    color: option.value == selected
+                        ? (s.isNeobrutalism ? s.primary : c.tx)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(
+                      s.isNeobrutalism ? 11 : 11,
+                    ),
+                    border: s.isNeobrutalism && option.value == selected
+                        ? Border.all(color: s.border, width: 2)
+                        : null,
                   ),
                   child: Text(
                     option.label,
@@ -62,9 +75,11 @@ class SegmentedControl<T> extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: AppTypography.sans(
                       size: 12,
-                      color: option.value == selected ? c.bg : c.mu,
-                      weight: option.value == selected
-                          ? FontWeight.w600
+                      color: option.value == selected
+                          ? (s.isNeobrutalism ? s.bentoInk : c.bg)
+                          : c.mu,
+                      weight: option.value == selected || s.isNeobrutalism
+                          ? FontWeight.w700
                           : FontWeight.w400,
                     ),
                   ),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/state/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/skin/spend_skin.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/app_pill.dart';
@@ -82,12 +83,14 @@ class _OnboardingOverlayState extends ConsumerState<OnboardingOverlay> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: c.bg,
-            gradient: RadialGradient(
-              center: const Alignment(0, -1),
-              radius: 1.15,
-              colors: [Color.lerp(c.bg, _accent, 0.30)!, c.bg],
-              stops: const [0, 0.7],
-            ),
+            gradient: context.skin.useGradients
+                ? RadialGradient(
+                    center: const Alignment(0, -1),
+                    radius: 1.15,
+                    colors: [Color.lerp(c.bg, _accent, 0.30)!, c.bg],
+                    stops: const [0, 0.7],
+                  )
+                : null,
           ),
           child: SafeArea(
             child: Padding(
