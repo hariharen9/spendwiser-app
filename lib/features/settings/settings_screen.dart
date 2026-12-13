@@ -212,21 +212,107 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           children: [
             SettingBlock(
               title: 'Skin',
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (var i = 0; i < AppSkinId.values.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 10),
-                    Expanded(
-                      child: _SkinOptionTile(
-                        skin: AppSkinId.values[i],
-                        selected: settings.skin == AppSkinId.values[i],
-                        onTap: () {
-                          Haptics.medium();
+                  if (!settings.mixAndMatchSkins) ...[
+                    Row(
+                      children: [
+                        for (var i = 0; i < AppSkinId.values.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 10),
+                          Expanded(
+                            child: _SkinOptionTile(
+                              skin: AppSkinId.values[i],
+                              selected: settings.skin == AppSkinId.values[i],
+                              onTap: () {
+                                Haptics.medium();
+                                ref
+                                    .read(settingsProvider.notifier)
+                                    .patch(skin: AppSkinId.values[i]);
+                              },
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Mix & match by theme',
+                              style: AppTypography.sans(
+                                size: 13,
+                                color: c.tx,
+                                weight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Use a different skin for Light and Dark mode',
+                              style: AppTypography.sans(size: 11, color: c.mu),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      AppToggle(
+                        value: settings.mixAndMatchSkins,
+                        onChanged: (value) {
+                          Haptics.light();
                           ref
                               .read(settingsProvider.notifier)
-                              .patch(skin: AppSkinId.values[i]);
+                              .patch(mixAndMatchSkins: value);
                         },
                       ),
+                    ],
+                  ),
+                  if (settings.mixAndMatchSkins) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      'Light mode skin',
+                      style: AppTypography.sans(size: 11, color: c.mu),
+                    ),
+                    const SizedBox(height: 6),
+                    SegmentedControl<AppSkinId>(
+                      margin: EdgeInsets.zero,
+                      height: 36,
+                      options: [
+                        for (final s in AppSkinId.values)
+                          SegmentedOption(s, s.label),
+                      ],
+                      selected: settings.lightSkin,
+                      onChanged: (value) {
+                        Haptics.medium();
+                        ref
+                            .read(settingsProvider.notifier)
+                            .patch(lightSkin: value);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Dark mode skin',
+                      style: AppTypography.sans(size: 11, color: c.mu),
+                    ),
+                    const SizedBox(height: 6),
+                    SegmentedControl<AppSkinId>(
+                      margin: EdgeInsets.zero,
+                      height: 36,
+                      options: [
+                        for (final s in AppSkinId.values)
+                          SegmentedOption(s, s.label),
+                      ],
+                      selected: settings.darkSkin,
+                      onChanged: (value) {
+                        Haptics.medium();
+                        ref
+                            .read(settingsProvider.notifier)
+                            .patch(darkSkin: value);
+                      },
                     ),
                   ],
                 ],
@@ -275,7 +361,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 options: [
                   SegmentedOption(
                     AppFontMode.dmSans,
-                    settings.skin == AppSkinId.neobrutalism
+                    settings.effectiveSkin == AppSkinId.neobrutalism
                         ? 'Bricolage'
                         : 'DM Sans',
                   ),

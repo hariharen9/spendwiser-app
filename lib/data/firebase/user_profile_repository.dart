@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/skin/app_skin.dart';
 import '../../features/shell/app_module.dart';
 import '../models/app_settings.dart';
 import '../persistence/ai_key_vault.dart';
@@ -162,6 +163,14 @@ class FirestoreUserProfileRepository {
         : AppThemeMode.dark;
 
     return AppSettings(
+      skin: AppSkinId.fromId(asString(mobilePrefs['skin'])),
+      mixAndMatchSkins: asBool(mobilePrefs['mixAndMatchSkins']),
+      lightSkin: asString(mobilePrefs['lightSkin']).isEmpty
+          ? AppSkinId.neobrutalism
+          : AppSkinId.fromId(asString(mobilePrefs['lightSkin'])),
+      darkSkin: asString(mobilePrefs['darkSkin']).isEmpty
+          ? AppSkinId.classic
+          : AppSkinId.fromId(asString(mobilePrefs['darkSkin'])),
       theme: theme,
       accent: AppColors.normalizeAccent(
         Color(asInt(mobilePrefs['accent'], AppColors.ac.toARGB32())),
@@ -254,6 +263,10 @@ class FirestoreUserProfileRepository {
     'name': ?name,
     'themePreference': settings.isDark ? 'dark' : 'light',
     'mobilePrefs': {
+      'skin': settings.skin.id,
+      'mixAndMatchSkins': settings.mixAndMatchSkins,
+      'lightSkin': settings.lightSkin.id,
+      'darkSkin': settings.darkSkin.id,
       'font': settings.font.name,
       'navigation': settings.navigation.name,
       'navbarLeft': settings.navbarLeft.map((m) => m.id).toList(),

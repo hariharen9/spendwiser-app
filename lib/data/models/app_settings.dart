@@ -78,6 +78,9 @@ const expandedNavbarRight = <AppModule>[
 class AppSettings {
   const AppSettings({
     this.skin = AppSkinId.classic,
+    this.mixAndMatchSkins = false,
+    this.lightSkin = AppSkinId.neobrutalism,
+    this.darkSkin = AppSkinId.classic,
     this.theme = AppThemeMode.dark,
     this.accent = AppColors.ac,
     this.font = AppFontMode.dmSans,
@@ -108,6 +111,9 @@ class AppSettings {
   });
 
   final AppSkinId skin;
+  final bool mixAndMatchSkins;
+  final AppSkinId lightSkin;
+  final AppSkinId darkSkin;
   final AppThemeMode theme;
   final Color accent;
   final AppFontMode font;
@@ -152,6 +158,9 @@ class AppSettings {
 
   bool get isDark => theme == AppThemeMode.dark;
 
+  AppSkinId get effectiveSkin =>
+      mixAndMatchSkins ? (isDark ? darkSkin : lightSkin) : skin;
+
   String get reminderLabel =>
       '${reminderHour.toString().padLeft(2, '0')}:${reminderMinute.toString().padLeft(2, '0')}';
 
@@ -169,6 +178,9 @@ class AppSettings {
 
   AppSettings copyWith({
     AppSkinId? skin,
+    bool? mixAndMatchSkins,
+    AppSkinId? lightSkin,
+    AppSkinId? darkSkin,
     AppThemeMode? theme,
     Color? accent,
     AppFontMode? font,
@@ -199,6 +211,9 @@ class AppSettings {
   }) {
     return AppSettings(
       skin: skin ?? this.skin,
+      mixAndMatchSkins: mixAndMatchSkins ?? this.mixAndMatchSkins,
+      lightSkin: lightSkin ?? this.lightSkin,
+      darkSkin: darkSkin ?? this.darkSkin,
       theme: theme ?? this.theme,
       accent: accent ?? this.accent,
       font: font ?? this.font,
@@ -232,6 +247,9 @@ class AppSettings {
 
   Map<String, dynamic> toJson() => {
     'skin': skin.id,
+    'mixAndMatchSkins': mixAndMatchSkins,
+    'lightSkin': lightSkin.id,
+    'darkSkin': darkSkin.id,
     'theme': theme.name,
     'accent': accent.toARGB32(),
     'font': font.name,
@@ -263,6 +281,13 @@ class AppSettings {
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     skin: AppSkinId.fromId(j['skin'] as String?),
+    mixAndMatchSkins: j['mixAndMatchSkins'] as bool? ?? false,
+    lightSkin: j['lightSkin'] == null
+        ? AppSkinId.neobrutalism
+        : AppSkinId.fromId(j['lightSkin'] as String?),
+    darkSkin: j['darkSkin'] == null
+        ? AppSkinId.classic
+        : AppSkinId.fromId(j['darkSkin'] as String?),
     theme: AppThemeMode.values.firstWhere(
       (e) => e.name == j['theme'],
       orElse: () => AppThemeMode.dark,

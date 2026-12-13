@@ -386,7 +386,7 @@ class _AppShellState extends ConsumerState<AppShell>
                       child: RepaintBoundary(
                         child: KeyedSubtree(
                           key: ValueKey(
-                            '${settings.font.name}_${settings.theme.name}',
+                            '${settings.effectiveSkin.name}_${settings.font.name}_${settings.theme.name}',
                           ),
                           child: _screenFor(_module),
                         ),

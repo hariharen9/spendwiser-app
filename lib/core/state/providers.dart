@@ -509,6 +509,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   void patch({
     AppSkinId? skin,
+    bool? mixAndMatchSkins,
+    AppSkinId? lightSkin,
+    AppSkinId? darkSkin,
     AppThemeMode? theme,
     Color? accent,
     AppFontMode? font,
@@ -540,6 +543,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
     update(
       state.copyWith(
         skin: skin,
+        mixAndMatchSkins: mixAndMatchSkins,
+        lightSkin: lightSkin,
+        darkSkin: darkSkin,
         theme: theme,
         accent: accent,
         font: font,

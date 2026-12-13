@@ -43,6 +43,7 @@ Widgets & CustomPainters
 | `lib/core/theme/app_typography.dart` | `AppTypography` with `skinId` + `fontMode` resolution (`InstrumentSerif`, `DMSans`, `BricolageGrotesque`, `monospace`). |
 | `lib/core/theme/app_theme.dart` | `AppTheme.build(AppSettings)` wiring `SpendSkin` and `SpendColors` into `ThemeData`. |
 | `lib/data/models/app_settings.dart` | Persists `skin` in `AppSettings` (`toJson` / `fromJson` / `copyWith`). |
+| `lib/data/firebase/user_profile_repository.dart` | Syncs `skin` in Firestore `mobilePrefs` (`encode` / `decode`). |
 | `lib/core/state/providers.dart` | `SettingsNotifier.patch(skin: ...)` updates and persists the active skin. |
 | `lib/app.dart` | Syncs `AppTypography.skinId = settings.skin` on startup and settings changes. |
 | `lib/features/settings/settings_screen.dart` | **Appearance → Skin** picker (`_SkinOptionTile`). |

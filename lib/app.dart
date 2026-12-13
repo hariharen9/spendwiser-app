@@ -38,7 +38,7 @@ class _SpendwiserAppState extends ConsumerState<SpendwiserApp> {
 
   void _applyGlobalSettings(AppSettings settings) {
     AppTypography.fontMode = settings.font;
-    AppTypography.skinId = settings.skin;
+    AppTypography.skinId = settings.effectiveSkin;
     AppColors.dynamicCategories = Map.of(settings.categories);
     Haptics.enabled = settings.haptics;
   }

@@ -10,7 +10,7 @@ abstract final class AppTheme {
   static ThemeData build(AppSettings settings) {
     final dark = settings.isDark;
     final skin = SkinRegistry.resolve(
-      skinId: settings.skin,
+      skinId: settings.effectiveSkin,
       dark: dark,
       accent: settings.accent,
       font: settings.font,
