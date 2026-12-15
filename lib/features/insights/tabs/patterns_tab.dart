@@ -15,7 +15,7 @@ import 'insight_helpers.dart';
 // PATTERNS TAB: Weekday Velocity, Heatmap Calendar, No-Spend Streak & Ticket Sizes
 // =============================================================================
 class PatternsTab extends StatefulWidget {
-  const PatternsTab({required this.snapshot, required this.month});
+  const PatternsTab({super.key, required this.snapshot, required this.month});
 
   final FinanceSnapshot snapshot;
   final DateTime month;

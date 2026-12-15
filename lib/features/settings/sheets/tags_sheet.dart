@@ -14,7 +14,7 @@ import '../../../core/widgets/field_label.dart';
 import '../../../data/models/finance_snapshot.dart';
 
 class TagsSheet extends ConsumerStatefulWidget {
-  const TagsSheet();
+  const TagsSheet({super.key});
 
   @override
   ConsumerState<TagsSheet> createState() => _TagsSheetState();
@@ -207,7 +207,7 @@ class _TagsSheetState extends ConsumerState<TagsSheet> {
 }
 
 class EditTagSheet extends ConsumerStatefulWidget {
-  const EditTagSheet({required this.tag});
+  const EditTagSheet({super.key, required this.tag});
 
   final String tag;
 

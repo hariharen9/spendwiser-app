@@ -12,6 +12,7 @@ enum PinSheetMode { setup, change, verify }
 
 class PinSetupSheet extends ConsumerStatefulWidget {
   const PinSetupSheet({
+    super.key,
     this.mode = PinSheetMode.setup,
     this.titleOverride,
     this.subtitleOverride,

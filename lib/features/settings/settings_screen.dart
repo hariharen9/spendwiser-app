@@ -1815,6 +1815,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
 class SettingsSectionHeader extends StatelessWidget {
   const SettingsSectionHeader({
+    super.key,
     required this.icon,
     required this.title,
     this.subtitle,
@@ -1877,7 +1878,7 @@ class SettingsSectionHeader extends StatelessWidget {
 }
 
 class SettingsCard extends StatelessWidget {
-  const SettingsCard({required this.children});
+  const SettingsCard({super.key, required this.children});
 
   final List<Widget> children;
 
@@ -1894,6 +1895,7 @@ class SettingsCard extends StatelessWidget {
 
 class SettingsRow extends StatelessWidget {
   const SettingsRow({
+    super.key,
     required this.icon,
     required this.title,
     this.subtitle,
@@ -1984,7 +1986,7 @@ class SettingsRow extends StatelessWidget {
 }
 
 class SettingBlock extends StatelessWidget {
-  const SettingBlock({required this.title, required this.child});
+  const SettingBlock({super.key, required this.title, required this.child});
 
   final String title;
   final Widget child;
@@ -2009,7 +2011,7 @@ class SettingBlock extends StatelessWidget {
 }
 
 class SettingsDivider extends StatelessWidget {
-  const SettingsDivider();
+  const SettingsDivider({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -2118,6 +2120,7 @@ class _SkinOptionTile extends StatelessWidget {
 
 class AccentDot extends StatelessWidget {
   const AccentDot({
+    super.key,
     required this.color,
     required this.selected,
     required this.onTap,
@@ -2171,6 +2174,7 @@ class AccentDot extends StatelessWidget {
 
 class ToggleRow extends StatelessWidget {
   const ToggleRow({
+    super.key,
     required this.label,
     required this.detail,
     required this.value,

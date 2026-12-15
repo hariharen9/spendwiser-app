@@ -15,7 +15,7 @@ import 'insight_helpers.dart';
 // TRENDS TAB: Multi-Month Cash Flow, Growth, Lifestyle Creep & Savings Volatility
 // =============================================================================
 class TrendsTab extends StatelessWidget {
-  const TrendsTab({required this.snapshot, required this.month});
+  const TrendsTab({super.key, required this.snapshot, required this.month});
 
   final FinanceSnapshot snapshot;
   final DateTime month;

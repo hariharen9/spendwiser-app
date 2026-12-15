@@ -15,7 +15,7 @@ import 'insight_helpers.dart';
 // NET WORTH TAB: Balance Sheet, 6-Month Trajectory, Solvency & Debt Payoff Engine
 // =============================================================================
 class NetWorthTab extends StatelessWidget {
-  const NetWorthTab({required this.snapshot});
+  const NetWorthTab({super.key, required this.snapshot});
 
   final FinanceSnapshot snapshot;
 
