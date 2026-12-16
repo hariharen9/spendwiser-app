@@ -57,6 +57,35 @@ void main() {
       expect(rule.active, isTrue);
     });
 
+    test('a subscription source can be a credit card and survives edits',
+        () async {
+      final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 10));
+      final card = store.current.cards.first;
+      await store.addSubscription(
+        name: 'Sub Card',
+        price: 199,
+        renewsInDays: 5,
+        accountId: card.id,
+      );
+      expect(_sub(store, 'Sub Card').accountId, card.id);
+      expect(
+        store.current.recurring
+            .firstWhere((r) => r.name == 'Sub Card')
+            .accountId,
+        card.id,
+      );
+      await store.updateSubscription(
+        _sub(store, 'Sub Card').copyWith(clearAccountId: true),
+      );
+      expect(_sub(store, 'Sub Card').accountId, isNull);
+      expect(
+        store.current.recurring
+            .firstWhere((r) => r.name == 'Sub Card')
+            .accountId,
+        isNull,
+      );
+    });
+
     test('a renewal today is zero days away', () async {
       final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 10));
       await store.addSubscription(

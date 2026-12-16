@@ -15,7 +15,7 @@ import 'insight_helpers.dart';
 // HEALTH TAB: 5-Pillar Score, Radial Gauge, Actionable Prescriptions & Ratios
 // =============================================================================
 class HealthTab extends StatelessWidget {
-  const HealthTab({required this.snapshot});
+  const HealthTab({super.key, required this.snapshot});
 
   final FinanceSnapshot snapshot;
 

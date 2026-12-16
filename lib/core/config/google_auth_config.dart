@@ -1,7 +1,8 @@
-/// Web OAuth client for the clarityspend project.
+/// Web OAuth client for the spendwiser-b3376 Firebase project.
 ///
 /// On Android this is the `serverClientId` used to obtain an ID token; it is a
 /// public client identifier, not a secret. It comes from
-/// `android/app/google-services.json` (`client_type: 3`).
+/// `android/app/google-services.json` (`client_type: 3`) and matches the
+/// Google sign-in provider configured in Firebase Auth.
 const googleWebClientId =
-    '734001412886-oqn9khpebq5pp3b9skd9ag0476qmnrrg.apps.googleusercontent.com';
+    '761001980999-3f8l6316s6vvgav42dqtgttouigrctro.apps.googleusercontent.com';

@@ -1606,6 +1606,10 @@ class FirestoreFinanceStore
         'frequency': subscription.frequency.label,
         'isPaused': !subscription.active,
         'note': subscription.note ?? FieldValue.delete(),
+        'accountId': subscription.accountId == null ||
+                subscription.accountId!.isEmpty
+            ? FieldValue.delete()
+            : subscription.accountId,
         if (renewal != null) 'startDate': firestoreDate(renewal),
       });
     } catch (error) {
@@ -1671,7 +1675,10 @@ class FirestoreFinanceStore
         'category': recurring.category,
         'type': recurring.isIncome ? 'income' : 'expense',
         'frequency': recurring.frequency.label,
-        if (recurring.accountId != null) 'accountId': recurring.accountId,
+        'accountId': recurring.accountId == null ||
+                recurring.accountId!.isEmpty
+            ? FieldValue.delete()
+            : recurring.accountId,
         'isPaused': !recurring.active,
         if (recurring.note != null) 'note': recurring.note,
       });

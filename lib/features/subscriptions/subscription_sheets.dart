@@ -138,7 +138,7 @@ class _SubscriptionFormState extends ConsumerState<_SubscriptionForm> {
           .recurring
           .where((r) => r.id == sub.recurringId || r.id == sub.id)
           .firstOrNull;
-      _accountId = recurring?.accountId;
+      _accountId = sub.accountId ?? recurring?.accountId;
     }
   }
 
@@ -235,6 +235,8 @@ class _SubscriptionFormState extends ConsumerState<_SubscriptionForm> {
             note: note,
             active: _active,
             frequency: frequency,
+            accountId: _accountId,
+            clearAccountId: _accountId == null,
           ),
         );
       }
@@ -315,7 +317,9 @@ class _SubscriptionFormState extends ConsumerState<_SubscriptionForm> {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
-    final accounts = ref.watch(financeSnapshotProvider).accounts;
+    final snapshot = ref.watch(financeSnapshotProvider);
+    final accounts = snapshot.accounts;
+    final cards = snapshot.cards;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -466,7 +470,7 @@ class _SubscriptionFormState extends ConsumerState<_SubscriptionForm> {
         ),
         const SizedBox(height: 14),
 
-        if (accounts.isNotEmpty) ...[
+        if (accounts.isNotEmpty || cards.isNotEmpty) ...[
           const PremiumLabel('Paid from (optional)'),
           Wrap(
             spacing: 6,
@@ -482,6 +486,14 @@ class _SubscriptionFormState extends ConsumerState<_SubscriptionForm> {
                   label: acc.name,
                   active: _accountId == acc.id,
                   onTap: () => setState(() => _accountId = acc.id),
+                ),
+              for (final card in cards)
+                AppPill(
+                  label: card.last4.isEmpty
+                      ? card.name
+                      : '${card.name} ••${card.last4}',
+                  active: _accountId == card.id,
+                  onTap: () => setState(() => _accountId = card.id),
                 ),
             ],
           ),

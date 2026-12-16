@@ -14,7 +14,7 @@ import '../../../data/models/app_settings.dart';
 import '../../../features/shell/app_module.dart';
 
 class NavbarCustomizeSheet extends ConsumerWidget {
-  const NavbarCustomizeSheet();
+  const NavbarCustomizeSheet({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

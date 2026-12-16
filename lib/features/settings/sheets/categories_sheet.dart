@@ -12,7 +12,7 @@ import '../../../core/widgets/common.dart';
 import '../../../core/widgets/field_label.dart';
 
 class CategoriesSheet extends ConsumerStatefulWidget {
-  const CategoriesSheet();
+  const CategoriesSheet({super.key});
 
   @override
   ConsumerState<CategoriesSheet> createState() => _CategoriesSheetState();
@@ -281,7 +281,7 @@ class _CategoriesSheetState extends ConsumerState<CategoriesSheet> {
 }
 
 class EditCategorySheet extends ConsumerStatefulWidget {
-  const EditCategorySheet({required this.name, required this.color});
+  const EditCategorySheet({super.key, required this.name, required this.color});
 
   final String name;
   final Color color;

@@ -50,20 +50,19 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyBCtwMVRgV81sZYmtHlPCtT_yHqNLOypXc',
-    appId: '1:734001412886:android:8cb22e523f043d8d366e37',
-    messagingSenderId: '734001412886',
-    projectId: 'clarityspend',
-    storageBucket: 'clarityspend.firebasestorage.app',
+    apiKey: 'AIzaSyCZdlIAQlVWHPYpYTAp5Z9C0AhBLyS3qmI',
+    appId: '1:761001980999:android:0bc15c1064e4ea8594ad62',
+    messagingSenderId: '761001980999',
+    projectId: 'spendwiser-b3376',
+    storageBucket: 'spendwiser-b3376.firebasestorage.app',
   );
-
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyAEkfROX1FdNscbj0BPUSC7F6MroOQML-g',
-    appId: '1:734001412886:ios:42ad257a99bd6066366e37',
-    messagingSenderId: '734001412886',
-    projectId: 'clarityspend',
-    storageBucket: 'clarityspend.firebasestorage.app',
-    iosClientId: '734001412886-5oo9l5e8akfs9fklahskq3o7dig6sc3t.apps.googleusercontent.com',
+    apiKey: 'AIzaSyCbwEcPo0KKtOizzzShU5LfsvZc8jcU7EM',
+    appId: '1:761001980999:ios:d4cb0f1adad5c9d994ad62',
+    messagingSenderId: '761001980999',
+    projectId: 'spendwiser-b3376',
+    storageBucket: 'spendwiser-b3376.firebasestorage.app',
+    iosClientId: '761001980999-epcn056snir24qlusllvkcn39s9i6e5s.apps.googleusercontent.com',
     iosBundleId: 'com.spendwiser.spendwiserApp',
   );
 }

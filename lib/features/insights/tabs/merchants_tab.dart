@@ -14,7 +14,7 @@ import 'insight_helpers.dart';
 // MERCHANTS TAB: Top Vendors, Concentration Analysis & Recurring Subscriptions
 // =============================================================================
 class MerchantsTab extends StatelessWidget {
-  const MerchantsTab({required this.snapshot, required this.month});
+  const MerchantsTab({super.key, required this.snapshot, required this.month});
 
   final FinanceSnapshot snapshot;
   final DateTime month;

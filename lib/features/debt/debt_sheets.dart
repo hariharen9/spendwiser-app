@@ -90,8 +90,19 @@ class _LogPaymentSheetState extends ConsumerState<_LogPaymentSheet> {
       text: (edit?.interest ?? 0).round().toString(),
     );
     _customSplit = edit != null;
-    if (snapshot.accounts.isNotEmpty) {
-      _accountId = snapshot.accounts.first.id;
+    final sourceIds = [
+      ...snapshot.accounts.map((a) => a.id),
+      ...snapshot.cards.map((c) => c.id),
+    ];
+    final ledgerTxId = edit?.ledgerTxId;
+    final existing = ledgerTxId == null
+        ? null
+        : snapshot.transactions.where((t) => t.id == ledgerTxId).firstOrNull;
+    final preferred = existing?.cardId ?? existing?.accountId;
+    if (preferred != null && sourceIds.contains(preferred)) {
+      _accountId = preferred;
+    } else if (sourceIds.isNotEmpty) {
+      _accountId = sourceIds.first;
     }
   }
 
@@ -140,7 +151,7 @@ class _LogPaymentSheetState extends ConsumerState<_LogPaymentSheet> {
     }
     final accountId = _accountId ?? '';
     if (accountId.isEmpty) {
-      _toast('Add an account first to record where the money came from');
+      _toast('Add an account or card first to record where the money came from');
       return;
     }
     _saving = true;
@@ -213,6 +224,7 @@ class _LogPaymentSheetState extends ConsumerState<_LogPaymentSheet> {
     final split = _splitFor(loan);
     final catchUpDates = _catchUpDates;
     final accounts = snapshot.accounts;
+    final cards = snapshot.cards;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -271,7 +283,7 @@ class _LogPaymentSheetState extends ConsumerState<_LogPaymentSheet> {
           ),
         ),
         const SizedBox(height: 14),
-        if (accounts.isNotEmpty)
+        if (accounts.isNotEmpty || cards.isNotEmpty)
           LabeledField(
             label: 'Paid from',
             child: AppSelect<String>(
@@ -279,6 +291,13 @@ class _LogPaymentSheetState extends ConsumerState<_LogPaymentSheet> {
               options: [
                 for (final account in accounts)
                   AppSelectOption(account.id, account.name),
+                for (final card in cards)
+                  AppSelectOption(
+                    card.id,
+                    card.last4.isEmpty
+                        ? card.name
+                        : '${card.name} ••${card.last4}',
+                  ),
               ],
               onChanged: (value) {
                 if (value == null) return;
@@ -289,8 +308,8 @@ class _LogPaymentSheetState extends ConsumerState<_LogPaymentSheet> {
           )
         else
           const PremiumNotice(
-            text: 'No accounts yet — the payment will still reduce the balance, '
-                'but it won\'t show in the ledger.',
+            text: 'No accounts or cards yet — the payment will still reduce the '
+                'balance, but it won\'t show in the ledger.',
           ),
         const SizedBox(height: 16),
         _SplitPreview(
@@ -799,7 +818,11 @@ class _LoanFormSheetState extends ConsumerState<_LoanFormSheet> {
       _years.text = '5';
       _months.text = '0';
       final snapshot = ref.read(financeSnapshotProvider);
-      if (snapshot.accounts.isNotEmpty) _accountId = snapshot.accounts.first.id;
+      if (snapshot.accounts.isNotEmpty) {
+        _accountId = snapshot.accounts.first.id;
+      } else if (snapshot.cards.isNotEmpty) {
+        _accountId = snapshot.cards.first.id;
+      }
     }
   }
 
@@ -1222,7 +1245,7 @@ class _LoanFormSheetState extends ConsumerState<_LoanFormSheet> {
                   'actually owe today if you\'re already paying it.',
           style: AppTypography.sans(size: 11, color: c.mu, height: 1.4),
         ),
-        if (snapshot.accounts.isNotEmpty) ...[
+        if (snapshot.accounts.isNotEmpty || snapshot.cards.isNotEmpty) ...[
           const SizedBox(height: 12),
           LabeledField(
             label: 'Pay EMIs from',
@@ -1231,6 +1254,13 @@ class _LoanFormSheetState extends ConsumerState<_LoanFormSheet> {
               options: [
                 for (final account in snapshot.accounts)
                   AppSelectOption(account.id, account.name),
+                for (final card in snapshot.cards)
+                  AppSelectOption(
+                    card.id,
+                    card.last4.isEmpty
+                        ? card.name
+                        : '${card.name} ••${card.last4}',
+                  ),
               ],
               onChanged: (value) {
                 if (value == null) return;

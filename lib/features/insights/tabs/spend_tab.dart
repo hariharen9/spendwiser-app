@@ -17,7 +17,7 @@ import 'insight_helpers.dart';
 // SPEND TAB: Categorical breakdown, Needs vs Wants, Velocity & MoM Movers
 // =============================================================================
 class SpendTab extends StatelessWidget {
-  const SpendTab({required this.snapshot, required this.month});
+  const SpendTab({super.key, required this.snapshot, required this.month});
 
   final FinanceSnapshot snapshot;
   final DateTime month;

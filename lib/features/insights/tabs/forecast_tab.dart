@@ -21,6 +21,7 @@ import 'spend_tab.dart';
 // =============================================================================
 class ForecastTab extends StatelessWidget {
   const ForecastTab({
+    super.key,
     required this.snapshot,
     required this.month,
     required this.cut,

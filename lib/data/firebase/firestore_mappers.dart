@@ -419,6 +419,7 @@ Subscription? subscriptionFromRecurring(
     recurringId: recurring.id,
     renewalDate: next,
     frequency: recurring.frequency,
+    accountId: recurring.accountId,
   );
 }
 

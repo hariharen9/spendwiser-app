@@ -14,6 +14,7 @@ bool isSameDay(DateTime a, DateTime b) =>
 // =============================================================================
 class MetricCard extends StatelessWidget {
   const MetricCard({
+    super.key,
     required this.label,
     required this.value,
     required this.subLabel,
@@ -73,7 +74,7 @@ class MetricCard extends StatelessWidget {
 }
 
 class LegendPill extends StatelessWidget {
-  const LegendPill({required this.color, required this.label});
+  const LegendPill({super.key, required this.color, required this.label});
 
   final Color color;
   final String label;
