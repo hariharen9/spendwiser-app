@@ -765,6 +765,7 @@ class MockFinanceStore
             recurringId: s.recurringId,
             renewalDate: s.renewalDate,
             frequency: s.frequency,
+            accountId: s.accountId,
           ),
         ),
       ),
@@ -1402,6 +1403,9 @@ class MockFinanceStore
         : const <DateTime>[];
     final usedDates = dates.isEmpty ? <DateTime>[request.date] : dates;
     final per = request.amount / usedDates.length;
+    final sourceId = request.accountId;
+    final isCard =
+        sourceId.isNotEmpty && _cards.any((c) => c.id == sourceId);
     var working = loan;
     for (final date in usedDates) {
       if (working.outstanding <= 0) break;
@@ -1412,7 +1416,8 @@ class MockFinanceStore
         amount: -per,
         addedAt: DateTime.now(),
         date: date,
-        accountId: request.accountId.isEmpty ? null : request.accountId,
+        accountId: isCard || sourceId.isEmpty ? null : sourceId,
+        cardId: isCard ? sourceId : null,
       );
       _transactions.add(tx);
       _applyAccountDelta(tx, 1);
@@ -1465,6 +1470,11 @@ class MockFinanceStore
       if (txIndex >= 0) {
         final oldTx = _transactions[txIndex];
         _applyAccountDelta(oldTx, -1);
+        final resolvedSource = accountId ?? oldTx.cardId ?? oldTx.accountId;
+        final isCard =
+            resolvedSource != null &&
+            resolvedSource.isNotEmpty &&
+            _cards.any((c) => c.id == resolvedSource);
         final updated = Transaction(
           id: oldTx.id,
           merchant: _paymentMerchant(loan, kind),
@@ -1472,7 +1482,8 @@ class MockFinanceStore
           amount: -payment.amount,
           addedAt: oldTx.addedAt,
           date: date,
-          accountId: accountId ?? oldTx.accountId,
+          accountId: isCard ? null : resolvedSource,
+          cardId: isCard ? resolvedSource : null,
           note: oldTx.note,
           tags: oldTx.tags,
           hasReceipt: oldTx.hasReceipt,
@@ -1483,6 +1494,10 @@ class MockFinanceStore
     }
     // Only create a ledger entry for payments that are meant to have one.
     if (old.ledgerTxId == null && !old.imported && amount > 0) {
+      final isCard =
+          accountId != null &&
+          accountId.isNotEmpty &&
+          _cards.any((c) => c.id == accountId);
       final tx = Transaction(
         id: 'tx-${_txCounter++}',
         merchant: _paymentMerchant(loan, kind),
@@ -1490,7 +1505,8 @@ class MockFinanceStore
         amount: -amount,
         addedAt: DateTime.now(),
         date: date,
-        accountId: accountId,
+        accountId: isCard ? null : accountId,
+        cardId: isCard ? accountId : null,
       );
       _transactions.add(tx);
       _applyAccountDelta(tx, 1);
@@ -1739,6 +1755,7 @@ class MockFinanceStore
         recurringId: recId,
         renewalDate: renewal,
         frequency: frequency,
+        accountId: accountId,
       ),
     );
     _recurring.add(
@@ -1790,6 +1807,8 @@ class MockFinanceStore
         active: updated.active,
         frequency: updated.frequency,
         startDate: renewal == null ? rule.startDate : dateOnly(renewal),
+        accountId: updated.accountId,
+        clearAccountId: updated.accountId == null,
       );
     }
     _commit();

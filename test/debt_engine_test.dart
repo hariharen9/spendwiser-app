@@ -441,6 +441,35 @@ void main() {
       expect(store.current.transactions.length, before + 1);
     });
 
+    test('a payment sourced from a credit card charges that card', () async {
+      final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 10));
+      final card = store.current.cards.first;
+      final before = card.outstanding;
+      final loan = await store.addLoan(
+        _loan(
+          anchor: 100000,
+          rate: 0,
+          emi: 5000,
+          anchorDate: DateTime(2025, 3, 1),
+        ),
+      );
+      await store.recordLoanPayment(
+        LoanPaymentRequest(
+          loanId: loan.id,
+          amount: 5000,
+          date: DateTime(2025, 3, 5),
+          accountId: card.id,
+        ),
+      );
+      final tx = store.current.transactions.firstWhere(
+        (t) => t.cardId == card.id && t.merchant.contains(loan.name),
+      );
+      expect(tx.accountId, isNull);
+      expect(tx.amount, -5000);
+      final after = store.current.cards.firstWhere((c) => c.id == card.id);
+      expect(after.outstanding, closeTo(before + 5000, 0.01));
+    });
+
     test('deleting a payment restores exactly its principal and its ledger row', () async {
       final store = MockFinanceStore.seeded(now: DateTime(2025, 3, 10));
       final loan = await store.addLoan(_loan(anchor: 100000, rate: 0, emi: 10000, anchorDate: DateTime(2025, 3, 1)));

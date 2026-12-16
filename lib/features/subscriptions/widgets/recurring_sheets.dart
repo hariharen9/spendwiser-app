@@ -104,6 +104,7 @@ class _AddRecurringSheetState extends ConsumerState<_AddRecurringSheet> {
     final c = context.spend;
     final snapshot = ref.watch(financeSnapshotProvider);
     final accounts = snapshot.accounts;
+    final cards = snapshot.cards;
     final categories = _isIncome ? _incomeCategories : _expenseCategories;
 
     return SingleChildScrollView(
@@ -224,9 +225,9 @@ class _AddRecurringSheetState extends ConsumerState<_AddRecurringSheet> {
           ),
           const SizedBox(height: 14),
 
-          // Account selector (optional)
-          if (accounts.isNotEmpty) ...[
-            const PremiumLabel('Linked account (optional)'),
+          // Source selector (optional)
+          if (accounts.isNotEmpty || cards.isNotEmpty) ...[
+            const PremiumLabel('Linked account or card (optional)'),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -243,6 +244,17 @@ class _AddRecurringSheetState extends ConsumerState<_AddRecurringSheet> {
                         label: acc.name,
                         active: _accountId == acc.id,
                         onTap: () => setState(() => _accountId = acc.id),
+                      ),
+                    ),
+                  for (final card in cards)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: AppPill(
+                        label: card.last4.isEmpty
+                            ? card.name
+                            : '${card.name} ••${card.last4}',
+                        active: _accountId == card.id,
+                        onTap: () => setState(() => _accountId = card.id),
                       ),
                     ),
                 ],
@@ -300,6 +312,7 @@ class _EditRecurringSheetState extends ConsumerState<_EditRecurringSheet> {
   late bool _isIncome;
   late String _category;
   late bool _active;
+  String? _accountId;
 
   @override
   void initState() {
@@ -313,6 +326,7 @@ class _EditRecurringSheetState extends ConsumerState<_EditRecurringSheet> {
     _isIncome = widget.recurring.isIncome;
     _category = widget.recurring.category;
     _active = widget.recurring.active;
+    _accountId = widget.recurring.accountId;
   }
 
   @override
@@ -340,6 +354,8 @@ class _EditRecurringSheetState extends ConsumerState<_EditRecurringSheet> {
             category: _category,
             note: _noteController.text.trim().isEmpty ? null : _noteController.text.trim(),
             active: _active,
+            accountId: _accountId,
+            clearAccountId: _accountId == null,
           ),
         );
 
@@ -360,6 +376,9 @@ class _EditRecurringSheetState extends ConsumerState<_EditRecurringSheet> {
   @override
   Widget build(BuildContext context) {
     final c = context.spend;
+    final snapshot = ref.watch(financeSnapshotProvider);
+    final accounts = snapshot.accounts;
+    final cards = snapshot.cards;
 
     return SingleChildScrollView(
       child: Column(
@@ -476,6 +495,44 @@ class _EditRecurringSheetState extends ConsumerState<_EditRecurringSheet> {
             onChanged: (val) => setState(() => _isIncome = val),
           ),
           const SizedBox(height: 14),
+
+          // Source selector (optional)
+          if (accounts.isNotEmpty || cards.isNotEmpty) ...[
+            const PremiumLabel('Linked account or card (optional)'),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  AppPill(
+                    label: 'Default',
+                    active: _accountId == null,
+                    onTap: () => setState(() => _accountId = null),
+                  ),
+                  for (final acc in accounts)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: AppPill(
+                        label: acc.name,
+                        active: _accountId == acc.id,
+                        onTap: () => setState(() => _accountId = acc.id),
+                      ),
+                    ),
+                  for (final card in cards)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: AppPill(
+                        label: card.last4.isEmpty
+                            ? card.name
+                            : '${card.name} ••${card.last4}',
+                        active: _accountId == card.id,
+                        onTap: () => setState(() => _accountId = card.id),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
 
           // Note
           const PremiumLabel('Notes'),

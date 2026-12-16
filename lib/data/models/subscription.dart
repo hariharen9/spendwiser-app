@@ -10,6 +10,7 @@ class Subscription {
     this.recurringId,
     this.renewalDate,
     this.frequency = RecurringFrequency.monthly,
+    this.accountId,
   });
 
   final String id;
@@ -33,6 +34,9 @@ class Subscription {
 
   final RecurringFrequency frequency;
 
+  /// Backing recurring rule's source (bank account or credit card id).
+  final String? accountId;
+
   /// Monthly spend, normalising yearly plans.
   double get monthlyPrice => price * frequency.monthlyFactor;
 
@@ -46,6 +50,8 @@ class Subscription {
     String? recurringId,
     DateTime? renewalDate,
     RecurringFrequency? frequency,
+    String? accountId,
+    bool clearAccountId = false,
   }) => Subscription(
     id: id,
     name: name ?? this.name,
@@ -57,6 +63,7 @@ class Subscription {
     recurringId: recurringId ?? this.recurringId,
     renewalDate: renewalDate ?? this.renewalDate,
     frequency: frequency ?? this.frequency,
+    accountId: clearAccountId ? null : (accountId ?? this.accountId),
   );
 
   Map<String, dynamic> toJson() => {
@@ -70,6 +77,7 @@ class Subscription {
     'recurringId': recurringId,
     'renewalDate': renewalDate?.toIso8601String(),
     'frequency': frequency.name,
+    'accountId': accountId,
   };
 
   factory Subscription.fromJson(Map<String, dynamic> j) => Subscription(
@@ -88,6 +96,7 @@ class Subscription {
       (f) => f.name == j['frequency'],
       orElse: () => RecurringFrequency.monthly,
     ),
+    accountId: j['accountId'] as String?,
   );
 }
 
@@ -151,6 +160,7 @@ class RecurringTransaction {
     String? accountId,
     String? note,
     bool? active,
+    bool clearAccountId = false,
   }) => RecurringTransaction(
     id: id,
     name: name ?? this.name,
@@ -161,7 +171,7 @@ class RecurringTransaction {
     startDate: startDate ?? this.startDate,
     endDate: endDate ?? this.endDate,
     lastProcessedDate: lastProcessedDate ?? this.lastProcessedDate,
-    accountId: accountId ?? this.accountId,
+    accountId: clearAccountId ? null : (accountId ?? this.accountId),
     note: note ?? this.note,
     active: active ?? this.active,
   );
